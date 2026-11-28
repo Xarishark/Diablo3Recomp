@@ -55,6 +55,7 @@ typedef struct {
     int d3_move, d3_atk; // movement / attack speed in percent (100 = the game's own)
     int d3_xp, d3_gold;  // experience / gold multipliers (1 = the game's own; GitHub #22)
     int d3_mats;         // crafting materials multiplier (1 = the game's own; GitHub #26)
+    int d3_amiibo;       // the virtual amiibo the amiibo Portal reads: 0 none, 1 Loot Goblin, 2 another amiibo (GitHub #22)
     int d3_stash;        // stash size in slots the cheat raises it to (0 = off; the game's own buys go 60..350; GitHub #22)
     bool show_fps;
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick

@@ -8,7 +8,12 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.5 (2026-11-28)
+## What's new in v1.3.6 (2026-11-28)
+- The amiibo Portal works without a real amiibo: Loot Goblin opens The Vault, another amiibo summons a Champion pack
+  (PC Settings > Mods > amiibo Portal). (#22)
+- (v1.3.5) Everything below.
+
+### v1.3.5 (2026-11-28)
 - Fixed: the main menu froze for a moment each time Challenge Rifts was picked. (#22)
 - Mods: Materials Multiplier for crafting materials and Death's Breath (up to x10,000). (#26)
 - Fixed: Experience / Gold Multiplier and Bigger Stash choices are now saved.

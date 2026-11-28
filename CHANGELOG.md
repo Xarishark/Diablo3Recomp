@@ -2,6 +2,13 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.6 (2026-11-28)
+- The **amiibo Portal** works now, without a real amiibo: using it reads a virtual amiibo you pick in
+  PC Settings > Mods > **amiibo Portal**. **Loot Goblin** (the default) opens the golden portal to The Vault; **Other
+  amiibo** summons a Champion pack (outside town). Once a day each, as on the Switch. Before, the portal waited for an
+  amiibo that could never be scanned. (#22)
+- Also has everything in v1.3.5 below. Coming from v1.3.3 or older, the first start builds the game code again, once.
+
 ## v1.3.5 (2026-11-28)
 - Fixed: the main menu froze for about 1.5 seconds each time Challenge Rifts was picked on the game mode page, and
   holding down seemed to skip Challenge Rifts. The game itself kept running: the screen waited for a hero that only

@@ -32,6 +32,7 @@ Settings g_settings = {
     .d3_xp = 1,
     .d3_gold = 1,
     .d3_mats = 1,
+    .d3_amiibo = 1,
     .effects_volume = 1.0f,
     .reverb = true,
     .movie_audio = true,
@@ -203,6 +204,7 @@ void settings_load(void) {
         else if (!strcmp(key, "d3_xp")) g_settings.d3_xp = atoi(val);
         else if (!strcmp(key, "d3_gold")) g_settings.d3_gold = atoi(val);
         else if (!strcmp(key, "d3_mats")) g_settings.d3_mats = atoi(val);
+        else if (!strcmp(key, "d3_amiibo")) g_settings.d3_amiibo = atoi(val);
         else if (!strcmp(key, "d3_stash")) g_settings.d3_stash = atoi(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "movie_audio")) g_settings.movie_audio = atoi(val) != 0;
@@ -320,6 +322,7 @@ void settings_save(void) {
     // the next save - and they only apply after a restart)
     fprintf(f, "d3_xp = %d\nd3_gold = %d\nd3_mats = %d\nd3_stash = %d\n", g_settings.d3_xp, g_settings.d3_gold,
             g_settings.d3_mats, g_settings.d3_stash);
+    fprintf(f, "d3_amiibo = %d\n", g_settings.d3_amiibo);
     fprintf(f, "reverb = %d\n", g_settings.reverb);
     fprintf(f, "movie_audio = %d\n", g_settings.movie_audio);
     fprintf(f, "sound_mono = %d\n", g_settings.sound_mono);

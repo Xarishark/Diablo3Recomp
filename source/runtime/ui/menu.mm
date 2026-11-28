@@ -1014,6 +1014,13 @@ static void tab_mods(void) {
                        "Crafting materials and Death's Breath you get (picked up, salvaged, from caches), multiplied. "
                        "Applies after a restart."))
             g_settings.d3_mats = d3_mult_values[mt];
+        static const char *amiibos[] = {"Off", "Loot Goblin", "Other amiibo"};
+        int am = g_settings.d3_amiibo >= 0 && g_settings.d3_amiibo <= 2 ? g_settings.d3_amiibo : 1;
+        if (opt_choice("amiibo Portal", &am, amiibos, 3, 1,
+                       "The amiibo the amiibo Portal reads when you use it (no real amiibo needed). Loot Goblin opens "
+                       "the portal to The Vault; any other amiibo summons a Champion pack outside town. Once a day "
+                       "each, as on the Switch."))
+            g_settings.d3_amiibo = am;
         static char snames[D3_STASH_COUNT][24];
         static const char *sizes[D3_STASH_COUNT];
         if (!sizes[0])
