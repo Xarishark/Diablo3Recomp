@@ -421,15 +421,23 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
         return 0;
     }
     case MAIN + F_CURRENCY: {  // (GitHub #22) ActorCommonData::ModifyCurrencyAmount(ACD *, int64 amount, CurrencyType,
-        // GoldModifiedReason, BOOL no sound): gold (type 0) gained by picking it up (reason 0) - not what vendors pay,
-        // quest rewards or anything taken away
+        // GoldModifiedReason, BOOL no sound): gold (type 0) picked up - reason 12 (main+0x48f54c: what a hidden test fight
+        // logged for every pile on the ground) or 0 (main+0x4932cc, a gold item's own pickup). Not what vendors pay, quest
+        // rewards, or anything taken away
         if (g_gold == 1) return 0;
         int64_t v = (int64_t)c->x[1];
         uint32_t type = (uint32_t)c->x[2], why = (uint32_t)c->x[3];
         if (getenv("D3_MODS_LOG")) { static int n; if (n++ < 40) LOG("[d3mods] currency %lld type %u reason %u\n", (long long)v, type, why); }
-        if (v <= 0 || type != 0 || why != 0) return 0;
+        if (v <= 0 || type != 0 || (why != 0 && why != 12)) return 0;
         c->x[1] = (uint64_t)(v > INT64_MAX / 4 / g_gold ? INT64_MAX / 4 : v * g_gold);
-        return 0;
+        if (!getenv("D3_MODS_LOG")) return 0;
+        uint64_t acd = c->x[0], m = c->x[1];  // (test log: the hero's gold after the game's own function added it - main+0x502430)
+        call_orig(c, addr);
+        uint64_t ret = c->x[0];
+        LOG("[d3mods] gold %lld -> %lld picked up, the hero has %lld\n", (long long)v, (long long)m,
+            (long long)gcall3(c, 0x502430, acd, 0, 0));
+        c->x[0] = ret;
+        return 1;
     }
     case MAIN + F_CR_HANDLE:  // (GitHub #22, d3hack ChallengeRiftHandleChallengeRewardsHook) the end of a Challenge Rift
         // (Player *, time, screen info): the player's last rewarded challenge (Player +0x98) decides "already earned this
@@ -834,6 +842,21 @@ static void rift_close_test(Cpu *c) {
         static const char ev[] = "LRALLMONSTERSKILLED";
         gcall3(c, F_EVENT_SEND, (uint64_t)(uintptr_t)ev, acd, 0);
         LOG("[d3mods] test: rift progress %g of %g -> full, LRALLMONSTERSKILLED sent (acd %#x)\n", p, p / f, acd);
+        return;
+    }
+    if (!strncmp(mode, "crdone", 6)) {  // <frame>:crdone:<ms>: the end of a Challenge Rift beaten in <ms> (the game's
+        // ChallengeRiftHandleChallengeRewards(Player *, time, screen info), as its caller main+0x941314 does)
+        static Cpu saved;  // (the hooked function this runs at the entry of gets its own registers back)
+        saved = *c;
+        uint64_t pl = gcall3(c, F_PLFIRST, 0, 0, 0);
+        static uint32_t screen[8];
+        uint32_t ms = mode[6] == ':' ? (uint32_t)atol(mode + 7) : 60000;
+        if (!pl) { LOG("[d3mods] test: no player\n"); *c = saved; return; }
+        LOG("[d3mods] test: Challenge Rift done in %u ms, the player's last rewarded challenge %u\n", ms, LD32(pl + PL_LAST_CR_REWARD));
+        gcall3(c, F_CR_HANDLE, pl, ms, (uint64_t)(uintptr_t)screen);
+        LOG("[d3mods] test: reward screen: challenge %u, item %#x, status %u (1 earned, 2 already earned, 0 too slow); "
+            "last rewarded challenge now %u\n", screen[0], screen[1], screen[3], LD32(pl + PL_LAST_CR_REWARD));
+        *c = saved;
         return;
     }
     if (!strcmp(mode, "info")) {
