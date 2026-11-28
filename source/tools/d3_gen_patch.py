@@ -159,6 +159,12 @@ PATCHES = [
 ]
 # 2. the "Disconnected from Diablo Network / Not Signed In" box: main menu (main+0x362884) and pause menu
 #    (main+0x2212b4) show it with SetVisible(1); d3_online_status_shown() decides instead (0 unless D3_MENU_ALL)
+# (change 22 below: the Lua error catch; the old text is upgraded to the new one in UPGRADES)
+LUA_SJ_OLD = ('    { void **sjb_ = d3_sj_slot(c, 0x7000b20efcull); if (__builtin_setjmp(sjb_) == 0) { c->x[30] = 0x7000b20efcull; '
+              'f_7000c722f0(c); } }  /* d3_gen_patch.py: Lua setjmp */\n')
+LUA_SJ_NEW = ('    { void **sjb_ = d3_sj_slot(c, 0x7000b20efcull); if (D3_SJ_SET(sjb_) == 0) { c->x[30] = 0x7000b20efcull; '
+              'f_7000c722f0(c); } }  /* d3_gen_patch.py: Lua setjmp */\n')
+
 REPLACES = [
     # 24. an item without an icon (main+0xbf3c4: the icon lookup failed, the game puts "ItemPlaceholderIcon" - a pink
     #     "i need an icon" box): a cosmetic the Switch version never sold gets its category's own emblem instead
@@ -179,11 +185,17 @@ REPLACES = [
      'int d3_missing_text(Cpu *c);  /* d3_gen_patch.py */\n'),
     # 22. Lua's error catch (luaD_rawrunprotected, main+0xb20ef8 bl setjmp): a host __builtin_setjmp around the call, so the
     #     game's longjmp back to it lands here (runtime/dispatch.c d3_sj_slot / sj_return; a crash at the start of Act 4)
+    #     Windows x64: d3_sj_save (dispatch.c), as clang's __builtin_longjmp lands with a wrong rbp there (GitHub #25)
     ('main_339.c',
      '    c->x[30] = 0x7000b20efcull; f_7000c722f0(c);\n',
-     '    { void **sjb_ = d3_sj_slot(c, 0x7000b20efcull); if (__builtin_setjmp(sjb_) == 0) { c->x[30] = 0x7000b20efcull; '
-     'f_7000c722f0(c); } }  /* d3_gen_patch.py: Lua setjmp */\n',
-     'void **d3_sj_slot(Cpu *c, uint64_t ret);  /* d3_gen_patch.py */\n'),
+     LUA_SJ_NEW,
+     'void **d3_sj_slot(Cpu *c, uint64_t ret);  /* d3_gen_patch.py */\n'
+     '#if defined(_WIN32) && defined(__x86_64__)  /* d3_gen_patch.py: runtime/dispatch.c */\n'
+     'int d3_sj_save(void **buf) __attribute__((returns_twice));\n'
+     '#define D3_SJ_SET(b) d3_sj_save(b)\n'
+     '#else\n'
+     '#define D3_SJ_SET(b) __builtin_setjmp(b)\n'
+     '#endif\n'),
     # 21. mods: hero create's season confirmation (main+0x351ccc b.ne -> mov w1,#1) and SetGameParamsForHero's season of
     #     a hero without data (main+0x1bd140 ldr w21 -> our season) - hle/d3_mods.c
     ('main_117.c',
@@ -299,6 +311,7 @@ for _ret in ('3e747c', '3e74b0', '3e74e4', '3e7518'):
 
 # Earlier versions of a patch's text, brought up to date first (a file patched before keeps working)
 UPGRADES = [
+    ('main_339.c', LUA_SJ_OLD, LUA_SJ_NEW),
     ('main_117.c',
      '    if (d3_pc_settings_entry((uint32_t)c->x[8])) goto L_7000361894;  /* d3_gen_patch.py */\n',
      '    { int r_ = d3_pc_settings_entry((uint32_t)c->x[8]); if (r_ < 0) goto L_7000361894; c->x[8] = (uint32_t)r_; }  /* d3_gen_patch.py */\n'),

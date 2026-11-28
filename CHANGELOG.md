@@ -2,6 +2,14 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.4 (2026-11-28)
+- Fixed: the game could close by itself, with no error, right after one of its scripts hit an error (seen at the end
+  of the Jar of Souls event in the Cemetery of the Forsaken, Act 1). The game catches those script errors and goes on,
+  as on the Switch, but the step back into the game after the catch was broken on Windows. Any event or quest whose
+  script hit an error could end the same way. (#25)
+- **After updating, the first start builds the game code again, once.**
+- Also has everything in v1.3.3 and v1.3.2 below.
+
 ## v1.3.3 (2026-11-28)
 - Fixed: switching to Challenge Rifts on the main menu could freeze the game for a moment and drop the frame rate for
   about a second on some graphics cards (seen on a GTX 1060 at 4K). The game no longer rebuilds its screen images when

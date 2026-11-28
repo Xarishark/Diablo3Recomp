@@ -8,7 +8,13 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.3 (2026-11-28)
+## What's new in v1.3.4 (2026-11-28)
+- Fixed: the game could close by itself when one of its scripts hit an error, for example at the end of the Jar of
+  Souls event (Act 1, Cemetery of the Forsaken). (#25)
+- The first start after updating builds the game code again, once.
+- (v1.3.3) Everything below.
+
+### v1.3.3 (2026-11-28)
 - Fixed: a short freeze and frame drop when switching to Challenge Rifts on the main menu on some graphics cards. (#22)
 - Keyboard: a quick change of direction (up, then right) no longer moves one more step the old way in menus. (#22)
 - (v1.3.2) Everything below.

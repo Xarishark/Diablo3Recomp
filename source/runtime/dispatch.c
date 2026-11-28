@@ -148,11 +148,106 @@ static __thread struct { uint64_t addr; GuestFn fn; } dcache[DCACHE];
 // kept every sp ever seen and never dropped one: after 64 different depths the newest call took over the last slot, so
 // an outer catch point could be lost and its error crashed with "no function at 7000b20efc" again.)
 // D3_LOG_SJ=1 logs the open depth and each longjmp.
+// Windows x64: the call site uses d3_sj_save below, not __builtin_setjmp. clang's __builtin_longjmp puts back the frame
+// address it saved (rsp after the prologue) as rbp, but a Windows x64 function addresses its frame from rbp = rsp +
+// an offset (0x80 in the Lua catch), so the code after the jump read and wrote the wrong stack slots and the game died
+// with no report (GitHub #25: the end of the Jar of Souls event; a small test crashes at -O0 and loses its data at
+// -O1/-O2). d3_sj_save keeps every register a Windows x64 call must keep, like the CRT's _setjmp(buf, NULL), which
+// zig's slim CRT on players' PCs doesn't have.
+#if defined(_WIN32) && defined(__x86_64__)
+#define SJ_BUF_WORDS 32  // (256 bytes: rbx rbp rsi rdi r12-r15, rsp, return address, mxcsr + x87 cw, xmm6-15)
+__asm__(
+    ".text\n"
+    ".globl d3_sj_save\n"
+    ".def d3_sj_save; .scl 2; .type 32; .endef\n"
+    "d3_sj_save:\n"  // int d3_sj_save(void **buf): 0 now, 1 when d3_sj_jump comes back here
+    "    movq %rbx, 0(%rcx)\n"
+    "    movq %rbp, 8(%rcx)\n"
+    "    movq %rsi, 16(%rcx)\n"
+    "    movq %rdi, 24(%rcx)\n"
+    "    movq %r12, 32(%rcx)\n"
+    "    movq %r13, 40(%rcx)\n"
+    "    movq %r14, 48(%rcx)\n"
+    "    movq %r15, 56(%rcx)\n"
+    "    leaq 8(%rsp), %rdx\n"
+    "    movq %rdx, 64(%rcx)\n"  // (the caller's rsp after this call returns)
+    "    movq (%rsp), %rdx\n"
+    "    movq %rdx, 72(%rcx)\n"  // (the return address)
+    "    stmxcsr 80(%rcx)\n"
+    "    fnstcw 84(%rcx)\n"
+    "    movdqu %xmm6, 96(%rcx)\n"
+    "    movdqu %xmm7, 112(%rcx)\n"
+    "    movdqu %xmm8, 128(%rcx)\n"
+    "    movdqu %xmm9, 144(%rcx)\n"
+    "    movdqu %xmm10, 160(%rcx)\n"
+    "    movdqu %xmm11, 176(%rcx)\n"
+    "    movdqu %xmm12, 192(%rcx)\n"
+    "    movdqu %xmm13, 208(%rcx)\n"
+    "    movdqu %xmm14, 224(%rcx)\n"
+    "    movdqu %xmm15, 240(%rcx)\n"
+    "    xorl %eax, %eax\n"
+    "    ret\n"
+    ".globl d3_sj_jump\n"
+    ".def d3_sj_jump; .scl 2; .type 32; .endef\n"
+    "d3_sj_jump:\n"  // void d3_sj_jump(void **buf): d3_sj_save's call returns again, with 1
+    "    movq 0(%rcx), %rbx\n"
+    "    movq 8(%rcx), %rbp\n"
+    "    movq 16(%rcx), %rsi\n"
+    "    movq 24(%rcx), %rdi\n"
+    "    movq 32(%rcx), %r12\n"
+    "    movq 40(%rcx), %r13\n"
+    "    movq 48(%rcx), %r14\n"
+    "    movq 56(%rcx), %r15\n"
+    "    ldmxcsr 80(%rcx)\n"
+    "    fldcw 84(%rcx)\n"
+    "    movdqu 96(%rcx), %xmm6\n"
+    "    movdqu 112(%rcx), %xmm7\n"
+    "    movdqu 128(%rcx), %xmm8\n"
+    "    movdqu 144(%rcx), %xmm9\n"
+    "    movdqu 160(%rcx), %xmm10\n"
+    "    movdqu 176(%rcx), %xmm11\n"
+    "    movdqu 192(%rcx), %xmm12\n"
+    "    movdqu 208(%rcx), %xmm13\n"
+    "    movdqu 224(%rcx), %xmm14\n"
+    "    movdqu 240(%rcx), %xmm15\n"
+    "    movl $1, %eax\n"
+    "    movq 64(%rcx), %rsp\n"
+    "    jmpq *72(%rcx)\n");
+int d3_sj_save(void **buf);
+__attribute__((noreturn)) void d3_sj_jump(void **buf);
+#define SJ_JUMP(b) d3_sj_jump(b)
+#else
+#define SJ_BUF_WORDS 5
+#define SJ_JUMP(b) __builtin_longjmp((b), 1)
+#endif
 #define SJ_SLOTS 256
-typedef struct { uint64_t sp, ret; void *buf[5]; } SjSlot;
+typedef struct { uint64_t sp, ret; void *buf[SJ_BUF_WORDS]; } SjSlot;
 static __thread SjSlot sj_slots[SJ_SLOTS];
 static __thread int sj_n, sj_max;
 static int sj_log = -1;
+// D3_TEST_LUA_ERROR=<frame>[:<function>]: from that frame, the next function run under a Lua catch (luaD_rawrunprotected's
+// second argument, at x29 - 32; with :<hex address> only that one) is swapped for the scripts' Wait (main+0x8a4740), and
+// hle/d3_mods.c's Wait hook then raises a Lua error with that catch open (luaD_throw) - a script error on demand, as at
+// the end of the Jar of Souls event (GitHub #25). The log says which function it replaced, and the catch line follows.
+__thread int d3_lua_error_test;
+static void sj_error_test(Cpu *c) {
+    static long at = -1;
+    static uint64_t want;
+    if (at < 0) {
+        const char *e = getenv("D3_TEST_LUA_ERROR"), *k = e ? strchr(e, ':') : NULL;
+        at = e ? atol(e) : 0;
+        want = k ? strtoull(k + 1, NULL, 16) : 0;
+    }
+    if (at <= 0) return;
+    extern uint64_t renderer_present_count(void);
+    uint64_t *fp = (uint64_t *)(uintptr_t)(c->x[29] - 32);
+    if ((long)renderer_present_count() < at || (want && *fp != want)) return;
+    at = 0;
+    LOG("[d3] test: frame %llu, the function under this Lua catch (%llx) swapped for Wait, which raises a Lua error\n",
+        (unsigned long long)renderer_present_count(), (unsigned long long)*fp);
+    *fp = 0x70008a4740ull;
+    d3_lua_error_test = 1;
+}
 void **d3_sj_slot(Cpu *c, uint64_t ret) {
     while (sj_n > 0 && sj_slots[sj_n - 1].sp <= c->sp) sj_n--;  // (returned calls: at this depth or deeper)
     int i = sj_n;
@@ -177,6 +272,15 @@ void **d3_sj_slot(Cpu *c, uint64_t ret) {
             LOG("[d3] Lua error catch: %d different depths so far (thread %p)\n", nseen, (void *)&sj_n);
         }
     }
+    sj_error_test(c);
+    if (sj_log > 0) {  // (the function run under this catch: luaD_rawrunprotected's second argument, at x29 - 32)
+        static uint64_t fs[32];
+        static int nf;
+        uint64_t f = *(volatile uint64_t *)(uintptr_t)(c->x[29] - 32);
+        int k = 0;
+        while (k < nf && fs[k] != f) k++;
+        if (k == nf && nf < 32) fs[nf++] = f, LOG("[d3] Lua error catch: runs %llx\n", (unsigned long long)f);
+    }
     sj_slots[i].sp = c->sp, sj_slots[i].ret = ret;
     return sj_slots[i].buf;
 }
@@ -187,7 +291,7 @@ static void sj_return(Cpu *c, uint64_t pc) {
             if (n++ < 20) LOG("[d3] the game's Lua caught an error (longjmp back to %llx, %d of %d open)\n",
                               (unsigned long long)pc, i + 1, sj_n);
             sj_n = i + 1;  // (the deeper ones are unwound by this longjmp)
-            __builtin_longjmp(sj_slots[i].buf, 1);
+            SJ_JUMP(sj_slots[i].buf);
         }
     if (pc == 0x7000b20efcull) {  // (a Lua longjmp with no open catch point: say so before the FATAL below)
         char b[512];

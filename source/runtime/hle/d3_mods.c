@@ -504,7 +504,24 @@ static int lua_num(uint64_t tv, double *v) {
     return 1;
 }
 static void lua_set_num(uint64_t tv, double v) { uint64_t u; memcpy(&u, &v, 8); ST64(tv, u); }
+// D3_TEST_LUA_ERROR=<frame> (dispatch.c sj_error_test: the function under a Lua catch swapped for Wait): this Wait
+// raises a Lua error instead (luaD_throw(L, LUA_ERRRUN), main+0xb20d40, as luaL_error in a binding ends) - the game's
+// own catch (luaD_rawrunprotected; dispatch.c d3_sj_save / sj_return) must take it and the game go on (GitHub #25: one
+// script error at the end of the Jar of Souls event ended the game with no report). Only with a catch open
+// (L->errorJmp +0xa8; without one the game's panic exits).
+enum { F_LUA_THROW = 0xb20d40, LUA_ERRORJMP = 0xa8 };
+extern __thread int d3_lua_error_test;
+static void lua_error_test(Cpu *c) {
+    if (!d3_lua_error_test) return;
+    d3_lua_error_test = 0;
+    if (!c->x[0] || !LD64(c->x[0] + LUA_ERRORJMP)) { LOG("[d3mods] test: no Lua catch open at this Wait\n"); return; }
+    LOG("[d3mods] test: a Lua error raised (lua_State %llx)\n", (unsigned long long)c->x[0]);
+    c->x[1] = 2;  // (LUA_ERRRUN; the error value is the top of the stack: Wait's argument)
+    guest_call(c, MAIN + F_LUA_THROW);  // (does not come back: the catch returns from luaD_rawrunprotected)
+    LOG("[d3mods] test: luaD_throw came back?\n");
+}
 static int rift_close(Cpu *c, uint64_t addr) {
+    if (addr == MAIN + F_WAIT) lua_error_test(c);
     if (addr == MAIN + F_CLOSING && c->x[0]) {  // (one line a rift: the countdown the script chose)
         uint64_t b = LD64(c->x[0] + LUA_BASE);
         double t;
