@@ -8,7 +8,13 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.4 (2026-11-28)
+## What's new in v1.3.5 (2026-11-28)
+- Fixed: the main menu froze for a moment each time Challenge Rifts was picked. (#22)
+- Mods: Materials Multiplier for crafting materials and Death's Breath (up to x10,000). (#26)
+- Fixed: Experience / Gold Multiplier and Bigger Stash choices are now saved.
+- (v1.3.4) Everything below.
+
+### v1.3.4 (2026-11-28)
 - Fixed: the game could close by itself when one of its scripts hit an error, for example at the end of the Jar of
   Souls event (Act 1, Cemetery of the Forsaken). (#25)
 - The first start after updating builds the game code again, once.

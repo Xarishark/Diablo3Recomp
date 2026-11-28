@@ -148,7 +148,7 @@ enum { NSITES = sizeof k_sites / sizeof *k_sites };
 
 // the settings as read at start (changes apply after a restart: the game builds its season state once)
 static _Atomic int g_init;
-static int g_season, g_loot, g_cr, g_xp = 1, g_gold = 1, g_stash;
+static int g_season, g_loot, g_cr, g_xp = 1, g_gold = 1, g_mats = 1, g_stash;
 static uint32_t g_buffs, g_cheats;
 static float g_move = 1, g_atk = 1;
 static struct { uint64_t addr; uint32_t word; } g_words[NSITES];
@@ -172,16 +172,17 @@ static void init(void) {
         if (g_settings.d3_atk >= 10 && g_settings.d3_atk <= 1000) g_atk = g_settings.d3_atk / 100.0f;
         if (g_settings.d3_xp > 1 && g_settings.d3_xp <= 10000) g_xp = g_settings.d3_xp;
         if (g_settings.d3_gold > 1 && g_settings.d3_gold <= 10000) g_gold = g_settings.d3_gold;
+        if (g_settings.d3_mats > 1 && g_settings.d3_mats <= 10000) g_mats = g_settings.d3_mats;
         if (g_settings.d3_stash > 0 && g_settings.d3_stash <= D3_STASH_MAX) g_stash = g_settings.d3_stash;
         if (!(g_cheats & D3C_CHALLENGE)) g_cheats &= ~D3C_CRFARM;
         if (!g_season) g_cheats &= ~D3C_KEEPSEASON;
         for (int i = 0; i < NSITES; i++)
             if (g_cheats & k_sites[i].cheat) g_words[g_nwords].addr = MAIN + k_sites[i].off, g_words[g_nwords++].word = k_sites[i].word;
         if (g_cheats & D3C_CHALLENGE) cr_load();
-        if (g_season || g_buffs || g_cheats || g_loot || g_move != 1 || g_atk != 1 || g_xp != 1 || g_gold != 1 || g_stash)
+        if (g_season || g_buffs || g_cheats || g_loot || g_move != 1 || g_atk != 1 || g_xp != 1 || g_gold != 1 || g_mats != 1 || g_stash)
             LOG("[d3mods] season %d, buffs %#x, cheats %#x (%d code sites), legendary drops %d, speed x%.2f, attack x%.2f, "
-                "experience x%d, gold x%d, stash %d, Challenge Rift %s (GPL-2.0 code from d3hack / Diablo III Mobile)\n",
-                g_season, g_buffs, g_cheats, g_nwords, g_loot, g_move, g_atk, g_xp, g_gold, g_stash, g_cr ? "on" : "off");
+                "experience x%d, gold x%d, materials x%d, stash %d, Challenge Rift %s (GPL-2.0 code from d3hack / Diablo III Mobile)\n",
+                g_season, g_buffs, g_cheats, g_nwords, g_loot, g_move, g_atk, g_xp, g_gold, g_mats, g_stash, g_cr ? "on" : "off");
     }
     atomic_store_explicit(&g_init, 1, memory_order_release);
 }
@@ -423,19 +424,31 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
     case MAIN + F_CURRENCY: {  // (GitHub #22) ActorCommonData::ModifyCurrencyAmount(ACD *, int64 amount, CurrencyType,
         // GoldModifiedReason, BOOL no sound): gold (type 0) picked up - reason 12 (main+0x48f54c: what a hidden test fight
         // logged for every pile on the ground) or 0 (main+0x4932cc, a gold item's own pickup). Not what vendors pay, quest
-        // rewards, or anything taken away
-        if (g_gold == 1) return 0;
+        // rewards, or anything taken away.
+        // Materials Multiplier (GitHub #26): crafting materials are currencies too - a Torment XVI fight logged type 6, one
+        // at a time with reason 12 like gold piles (Death's Breath) - so every gain of type 3 and up is multiplied, whatever
+        // its reason (pickups, salvage, caches); not gold (0), blood shards (1) or platinum (2), and nothing taken away
+        if (g_gold == 1 && g_mats == 1) return 0;
         int64_t v = (int64_t)c->x[1];
         uint32_t type = (uint32_t)c->x[2], why = (uint32_t)c->x[3];
-        if (getenv("D3_MODS_LOG")) { static int n; if (n++ < 40) LOG("[d3mods] currency %lld type %u reason %u\n", (long long)v, type, why); }
-        if (v <= 0 || type != 0 || (why != 0 && why != 12)) return 0;
-        c->x[1] = (uint64_t)(v > INT64_MAX / 4 / g_gold ? INT64_MAX / 4 : v * g_gold);
-        if (!getenv("D3_MODS_LOG")) return 0;
-        uint64_t acd = c->x[0], m = c->x[1];  // (test log: the hero's gold after the game's own function added it - main+0x502430)
-        call_orig(c, addr);
+        bool log = getenv("D3_MODS_LOG") != NULL;
+        if (log) { static int n; if (n++ < 40) LOG("[d3mods] currency %lld type %u reason %u\n", (long long)v, type, why); }
+        int mult;
+        if (v <= 0) return 0;
+        if (type == 0) {
+            if (g_gold == 1 || (why != 0 && why != 12)) return 0;
+            mult = g_gold;
+        } else if (type >= 3) {
+            if (g_mats == 1) return 0;
+            mult = g_mats;
+        } else return 0;
+        c->x[1] = (uint64_t)(v > INT64_MAX / 4 / mult ? INT64_MAX / 4 : v * mult);
+        if (!log) return 0;
+        uint64_t acd = c->x[0], m = c->x[1];  // (test log: what the hero has after the game's own function added it -
+        call_orig(c, addr);                   // main+0x502430(ACD *, currency type))
         uint64_t ret = c->x[0];
-        LOG("[d3mods] gold %lld -> %lld picked up, the hero has %lld\n", (long long)v, (long long)m,
-            (long long)gcall3(c, 0x502430, acd, 0, 0));
+        LOG("[d3mods] %s %lld -> %lld (type %u, reason %u), the hero has %lld\n", type ? "material" : "gold picked up",
+            (long long)v, (long long)m, type, why, (long long)gcall3(c, 0x502430, acd, type, 0));
         c->x[0] = ret;
         return 1;
     }
@@ -873,6 +886,25 @@ static void rift_close_test(Cpu *c) {
         gcall3(c, F_CR_HANDLE, pl, ms, (uint64_t)(uintptr_t)screen);
         LOG("[d3mods] test: reward screen: challenge %u, item %#x, status %u (1 earned, 2 already earned, 0 too slow); "
             "last rewarded challenge now %u\n", screen[0], screen[1], screen[3], LD32(pl + PL_LAST_CR_REWARD));
+        *c = saved;
+        return;
+    }
+    if (!strncmp(mode, "cur:", 4)) {  // <frame>:cur:<type>:<amount>: the hero gets that much of a currency as a pickup
+        // would (ModifyCurrencyAmount(ACD *, amount, type, reason 12, no sound), through its hook: the Gold / Materials
+        // Multipliers), and the log says what the hero had before and has after (main+0x502430) - GitHub #26
+        static Cpu saved;
+        saved = *c;
+        uint32_t type = (uint32_t)atoi(mode + 4);
+        const char *p = strchr(mode + 4, ':');
+        int64_t amount = p ? atoll(p + 1) : 1;
+        uint64_t pl = gcall3(c, F_PLFIRST, 0, 0, 0);
+        uint64_t acd = pl ? gcall3(c, F_ACDGET, LD32(pl + 4), 0, 0) : 0;
+        if (!acd) { LOG("[d3mods] test: no hero\n"); *c = saved; return; }
+        int64_t before = (int64_t)gcall3(c, 0x502430, acd, type, 0);
+        c->x[3] = 12, c->x[4] = 1;
+        gcall3(c, F_CURRENCY, acd, (uint64_t)amount, type);
+        LOG("[d3mods] test: currency type %u +%lld given: the hero had %lld, has %lld\n", type, (long long)amount,
+            (long long)before, (long long)gcall3(c, 0x502430, acd, type, 0));
         *c = saved;
         return;
     }

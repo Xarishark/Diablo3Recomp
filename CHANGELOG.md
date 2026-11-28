@@ -2,6 +2,16 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.5 (2026-11-28)
+- Fixed: the main menu froze for about 1.5 seconds each time Challenge Rifts was picked on the game mode page, and
+  holding down seemed to skip Challenge Rifts. The game itself kept running: the screen waited for a hero that only
+  comes after a loading screen. The screen now waits only after real loading screens. (#22)
+- Mods: **Materials Multiplier**: crafting materials and Death's Breath you get (picked up, salvaged, from caches),
+  x2 up to x10,000. (#26)
+- Fixed: Experience Multiplier, Gold Multiplier and Bigger Stash were not saved, so a choice made in the Mods tab was
+  lost when the settings were saved again (they only apply after a restart). They are saved now.
+- Also has everything in v1.3.4 below. Coming from v1.3.3 or older, the first start builds the game code again, once.
+
 ## v1.3.4 (2026-11-28)
 - Fixed: the game could close by itself, with no error, right after one of its scripts hit an error (seen at the end
   of the Jar of Souls event in the Cemetery of the Forsaken, Act 1). The game catches those script errors and goes on,

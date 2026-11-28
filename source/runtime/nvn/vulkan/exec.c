@@ -5875,15 +5875,30 @@ bool d3_hero_hold(void) {  // (the present, on the thread that ran the frame's d
     if (n >= 45) f |= 1;
     static bool hero_seen;  // (since the last frame without the world)
     static uint64_t t0;
+    // Only after a loading screen (10-21 programs seen; up to 26 counts): the main menu's Challenge Rifts page draws a world-like frame (its
+    // challenge hero on a stage, 45+ programs) right after the mode page (~32+), without the hero's programs, and each
+    // switch to it (after 41 programs) kept the window's image 1.5 s - the menu looked frozen and holding down seemed to skip Challenge
+    // Rifts (GitHub #22, a GTX 1060 player; on any PC: the game ran on, only the window waited)
+    static int before_n;  // (the programs of the last frame without the world)
     uint64_t now = SDL_GetTicksNS();
     if (f & 2) {
         if (t0) LOG("[d3] loading screen kept %.0f ms until the hero was drawn\n", (now - t0) / 1e6);
         hero_seen = true, t0 = 0;
         return false;
     }
-    if (!(f & 1)) { hero_seen = false, t0 = 0; return false; }
+    if (!(f & 1)) { hero_seen = false, t0 = 0, before_n = n; return false; }
     if (hero_seen) return false;
-    if (!t0) t0 = now;
+    if (!t0 && before_n > 26) {  // (a menu before it, not a loading screen: no hold)
+        static int lines;
+        if (lines++ < 10) LOG("[d3] a world frame without the hero after a menu (%d programs): shown at once\n", before_n);
+        hero_seen = true;
+        return false;
+    }
+    if (!t0) {
+        static int lines;
+        if (lines++ < 20) LOG("[d3] the window waits for the hero (after a loading screen, %d programs)\n", before_n);
+        t0 = now;
+    }
     if (now - t0 < 1500000000ull) return true;
     LOG("[d3] no hero drawn 1.5 s after the loading screen: showing the world\n");
     hero_seen = true, t0 = 0;

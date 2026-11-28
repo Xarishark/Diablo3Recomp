@@ -101,10 +101,10 @@ extern "C" void menu_request_open(void) { g_open_request.store(true); }
 // restart"). The settings the game reads only as it starts (the Mods tab: season, buffs, cheats, speeds, legendary drops;
 // the game's own blur filter): closing the menu with one of them changed from what the game started with asks Restart
 // Now (the game quits and a new copy starts: runtime/main.c rt_quit_exit) or Later (asked again only after another change).
-struct RestartSet { long long v[10]; };
+struct RestartSet { long long v[11]; };
 static RestartSet restart_set_now(void) {
     return {{g_settings.d3_season, g_settings.d3_buffs, g_settings.d3_cheats, g_settings.d3_loot, g_settings.d3_move,
-             g_settings.d3_atk, g_settings.game_fxaa, g_settings.d3_xp, g_settings.d3_gold, g_settings.d3_stash}};
+             g_settings.d3_atk, g_settings.game_fxaa, g_settings.d3_xp, g_settings.d3_gold, g_settings.d3_stash, g_settings.d3_mats}};
 }
 static bool restart_same(const RestartSet &a, const RestartSet &b) { return !memcmp(a.v, b.v, sizeof a.v); }
 static RestartSet g_restart_started, g_restart_asked;  // (as the game started; as last answered with Later)
@@ -998,10 +998,11 @@ static void tab_mods(void) {
         if (!mults[0])
             for (int i = 0; i < D3_MULT_COUNT; i++)
                 snprintf(mnames[i], sizeof mnames[i], i ? "x%d" : "Normal", d3_mult_values[i]), mults[i] = mnames[i];
-        int xi = 0, gi = 0;
+        int xi = 0, gi = 0, mt = 0;
         for (int i = 0; i < D3_MULT_COUNT; i++) {
             if (g_settings.d3_xp == d3_mult_values[i]) xi = i;
             if (g_settings.d3_gold == d3_mult_values[i]) gi = i;
+            if (g_settings.d3_mats == d3_mult_values[i]) mt = i;
         }
         if (opt_choice("Experience Multiplier", &xi, mults, D3_MULT_COUNT, 0,
                        "Experience from kills, quests and bounties, multiplied. Applies after a restart."))
@@ -1009,6 +1010,10 @@ static void tab_mods(void) {
         if (opt_choice("Gold Multiplier", &gi, mults, D3_MULT_COUNT, 0,
                        "Gold you pick up, multiplied (not what vendors pay). Applies after a restart."))
             g_settings.d3_gold = d3_mult_values[gi];
+        if (opt_choice("Materials Multiplier", &mt, mults, D3_MULT_COUNT, 0,
+                       "Crafting materials and Death's Breath you get (picked up, salvaged, from caches), multiplied. "
+                       "Applies after a restart."))
+            g_settings.d3_mats = d3_mult_values[mt];
         static char snames[D3_STASH_COUNT][24];
         static const char *sizes[D3_STASH_COUNT];
         if (!sizes[0])
