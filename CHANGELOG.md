@@ -2,6 +2,12 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.7 (2026-11-28)
+- Mods: new cheat **No amiibo Cooldown**: the amiibo Portal works again at once instead of once a day. (#22)
+- If the game stops with "Out of Memory", the log now also says which of the game's memory pools ran out and how full
+  it was, to find the cause of a rare crash after long sessions. (#28)
+- Also has everything in v1.3.6 below. Coming from v1.3.3 or older, the first start builds the game code again, once.
+
 ## v1.3.6 (2026-11-28)
 - The **amiibo Portal** works now, without a real amiibo: using it reads a virtual amiibo you pick in
   PC Settings > Mods > **amiibo Portal**. **Loot Goblin** (the default) opens the golden portal to The Vault; **Other

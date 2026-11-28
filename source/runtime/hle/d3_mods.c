@@ -117,6 +117,8 @@ static const struct { const char *label, *desc; } k_cheats[D3_CHEAT_COUNT] = {
     {"Keep Heroes Across Seasons", "Seasonal heroes of an earlier season play on as seasonal heroes of the Offline "
                                    "Season chosen above (Play Hero, the seasonal stash) instead of being offered Rebirth. "
                                    "They keep their old season: with this off they are offered Rebirth again."},
+    {"No amiibo Cooldown", "The amiibo Portal works again at once, not once a day (both the Loot Goblin and the "
+                           "other amiibo)."},
 };
 const char *d3_cheat_info(int i, const char **desc) {
     if (i < 0 || i >= D3_CHEAT_COUNT) return "";
@@ -481,6 +483,22 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
             fp = next;
         }
         LOG("\n");
+        if (code == 0x82 && (c->x[30] - MAIN) == 0xa36f54) {  // (from the allocator main+0xa36e20: x21 is the heap it
+            // asked - GitHub #28; the default heap's words: +0x10 size, +0x18 used, +0x20 blocks)
+            uint64_t heap = c->x[21], mgr = M64(0x1a50690), dflt = mgr ? LD64(mgr + 0x58) : 0;
+            if (heap >= 0x7100000000ull && heap < 0x7300000000ull && !(heap & 7))
+                LOG("[d3]   heap %llx%s (vt %llx): size %llu MB, used %llu MB, %llu blocks; words %llx %llx %llx %llx %llx %llx\n",
+                    (unsigned long long)heap, heap == dflt ? " (the default heap)" : "", (unsigned long long)LD64(heap),
+                    (unsigned long long)(LD64(heap + 0x10) >> 20), (unsigned long long)(LD64(heap + 0x18) >> 20),
+                    (unsigned long long)LD64(heap + 0x20), (unsigned long long)LD64(heap + 0x28),
+                    (unsigned long long)LD64(heap + 0x30), (unsigned long long)LD64(heap + 0x38),
+                    (unsigned long long)LD64(heap + 0x40), (unsigned long long)LD64(heap + 0x48),
+                    (unsigned long long)LD64(heap + 0x50));
+            if (dflt && heap != dflt)
+                LOG("[d3]   default heap %llx: size %llu MB, used %llu MB, %llu blocks\n", (unsigned long long)dflt,
+                    (unsigned long long)(LD64(dflt + 0x10) >> 20), (unsigned long long)(LD64(dflt + 0x18) >> 20),
+                    (unsigned long long)LD64(dflt + 0x20));
+        }
         return 0;
     }
     case MAIN + F_FLAVOR: {  // CRefString ItemFlavorText(GBID) (x8: the result): a cosmetic shown with an emblem says why
@@ -942,12 +960,51 @@ static void d3_mem_watch(void) {
         LOG("[mem] the game has %llu MB mapped (%d pieces) at %llu s\n", (unsigned long long)(m >> 20), pieces,
             (unsigned long long)(now / 1000));
     }
+    // D3_HEAP_LOG=<seconds> (GitHub #28: "Unable to allocate 4467520 bytes" after 20 min in a town, 2.6 GB mapped as
+    // always): the game's heap manager (main+0x1a50690; its allocator main+0xa36e20 takes heap +0x58 when none is
+    // given, and calls +0x60 to free memory before giving up) and that default heap, as raw words, to see what grows
+    static long heap_every = -1;
+    static uint64_t heap_last;
+    if (heap_every < 0) heap_every = getenv("D3_HEAP_LOG") ? atol(getenv("D3_HEAP_LOG")) : 0;
+    if (heap_every > 0 && now - heap_last >= (uint64_t)heap_every * 1000) {
+        heap_last = now;
+        uint64_t mgr = M64(0x1a50690);
+        if (mgr) {
+            char b[1400];
+            int o = 0;
+            uint64_t h = LD64(mgr + 0x58);
+            for (int i = 0; i < 24 && o < (int)sizeof b - 20; i++) o += snprintf(b + o, sizeof b - o, " %llx", (unsigned long long)LD64(mgr + 8 * i));
+            LOG("[heap] %llu s mgr %llx:%s\n", (unsigned long long)(now / 1000), (unsigned long long)mgr, b);
+            if (h) {
+                o = 0;
+                for (int i = 0; i < 40 && o < (int)sizeof b - 20; i++) o += snprintf(b + o, sizeof b - o, " %llx", (unsigned long long)LD64(h + 8 * i));
+                LOG("[heap] %llu s default %llx (vt %llx):%s\n", (unsigned long long)(now / 1000), (unsigned long long)h,
+                    (unsigned long long)LD64(h), b);
+            }
+        }
+    }
     last_ms = now;
+}
+
+// No amiibo Cooldown (GitHub #22): the server's check (main+0x2c9bb0) waits <minutes> * 60 s after the last use of
+// each kind (the account's nfp_default_time / nfp_goblin_time), the minutes read through main+0x1150b40 (other amiibo)
+// and main+0x1150b48 (Loot Goblin): kept at 0 while the cheat is on, so the time since the last use is always enough
+static void amiibo_cooldown(void) {
+    static bool logged;
+    for (int i = 0; i < 2; i++) {
+        uint64_t p = M64(0x1150b40 + 8 * i);
+        if (p < MAIN || p >= MAIN + 0x2000000 || (p & 3)) continue;
+        if (!logged) LOG("[d3mods] amiibo cooldown (%s): %u minutes -> 0\n", i ? "Loot Goblin" : "other amiibo",
+                         *(volatile uint32_t *)(uintptr_t)p);
+        *(volatile uint32_t *)(uintptr_t)p = 0;
+    }
+    logged = true;
 }
 
 void d3_mods_pump(Cpu *c) {
     init();
     d3_mem_watch();
+    if (g_cheats & D3C_AMIIBO) amiibo_cooldown();
     if (!g_season && !g_buffs && !g_cr) return;
     static int state;  // 0 not checked yet, 1 ok, -1 refused
     static unsigned polls;
