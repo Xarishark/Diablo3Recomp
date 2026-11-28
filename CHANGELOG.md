@@ -2,6 +2,14 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.3 (2026-11-28)
+- Fixed: switching to Challenge Rifts on the main menu could freeze the game for a moment and drop the frame rate for
+  about a second on some graphics cards (seen on a GTX 1060 at 4K). The game no longer rebuilds its screen images when
+  the driver only hints that they could be better at the same size. The log now says why whenever it does. (#22)
+- Keyboard: with the smooth stick, pressing up and then right quickly (or any big change of direction) no longer moves
+  one more step the old way in menus. The new direction now counts at once. (#22)
+- Also has everything in v1.3.2 below. Coming from v1.3.1 or older, the first start builds the game code again, once.
+
 ## v1.3.2 (2026-11-28)
 - Controller: a skill on R1 / RB (such as Strafe) no longer jumps to L2 / LT for a moment in a fight. Holding A on
   something you can act on turned the shoulders over to the menus' layout until A was let go. (#23)

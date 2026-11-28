@@ -29,7 +29,7 @@ void rec_QueueSubmit2(const VkSubmitInfo2 *si, uint64_t seq);
 // vkQueuePresentKHR(image of swapchain, after wait). The result reaches rec_present_recreate(); the wait inside the
 // driver (FIFO: until the display) is the recorder's, counted in g_vk_frame_waits[2].
 void rec_QueuePresentKHR(VkSemaphore wait, VkSwapchainKHR swapchain, uint32_t image);
-bool rec_present_recreate(void);  // (and clears it) the last present asked for a new swapchain (OUT_OF_DATE / SUBOPTIMAL)
+int rec_present_recreate(void);  // (and clears it) the last present asked for a new swapchain: 1 OUT_OF_DATE, 2 SUBOPTIMAL, 0 no
 
 // ---- descriptor sets (the translating thread only)
 // A set of layout from slot's pools: the real set with the recorder off; a stand-in otherwise, which the recorder

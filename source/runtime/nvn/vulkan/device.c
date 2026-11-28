@@ -697,7 +697,9 @@ static void create_swapchain(void) {
     }
 }
 
-static void recreate_swapchain(void) {
+static void recreate_swapchain(const char *why) {
+    static int n;  // (why: the next log line names the new swapchain)
+    if (n++ < 40) LOG("[vk] new swapchain: %s\n", why);
     rec_drain();  // (every queued present and submission made: the queue is idle for the wait)
     vkDeviceWaitIdle(g_vk.dev);
     create_swapchain();
@@ -757,8 +759,24 @@ bool vk_frame_begin(const float clear[4]) {
     // The last present (the recorder's, record.c) must be done before the swapchain is used again - acquire and present
     // on the same swapchain are not allowed at the same time - and it may have asked for a new swapchain
     WAITING(rec_wait_presents(rec_presents_queued()));
-    if (rec_present_recreate()) recreate_swapchain();
-    if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height) recreate_swapchain();
+    // A SUBOPTIMAL present (the swapchain still works) only makes a new swapchain when the window's size changed: on a
+    // player's GTX 1060 every switch to Challenge Rifts on the main menu presented SUBOPTIMAL at the same 3840x2160, and
+    // the new swapchain's device wait cost 120-180 ms each time (GitHub #22). LARECOMP_VK_SUBOPTIMAL_RECREATE=1: always.
+    int pr = rec_present_recreate();
+    if (pr == 2) {
+        static int always = -1;
+        if (always < 0) always = getenv("LARECOMP_VK_SUBOPTIMAL_RECREATE") && atoi(getenv("LARECOMP_VK_SUBOPTIMAL_RECREATE"));
+        VkSurfaceCapabilitiesKHR caps;
+        VkExtent2D ext = {(uint32_t)w, (uint32_t)h};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.phys, g_vk.surface, &caps) == VK_SUCCESS && caps.currentExtent.width != UINT32_MAX)
+            ext = caps.currentExtent;
+        bool same = ext.width == g_vk.sc_extent.width && ext.height == g_vk.sc_extent.height;
+        static int logged;
+        if (same && !always && logged++ < 5) LOG("[vk] present suboptimal at the same size %ux%u: swapchain kept\n", ext.width, ext.height);
+        if (!same || always) pr = 1;
+    }
+    if (pr == 1) recreate_swapchain("the last present was out of date / suboptimal at another size");
+    if (!g_vk.swapchain || (uint32_t)w != g_vk.sc_extent.width || (uint32_t)h != g_vk.sc_extent.height) recreate_swapchain("window size changed");
     if (!g_vk.swapchain) return false;
     static int trace = -1;
     if (trace < 0) trace = getenv("LARECOMP_VK_TRACE") != NULL;
@@ -769,7 +787,7 @@ bool vk_frame_begin(const float clear[4]) {
     VkResult r;
     WAITING_AT(1, r = vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE, &cur_frame.image));
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-        recreate_swapchain();
+        recreate_swapchain("acquire: out of date");
         WAITING_AT(1, r = vkAcquireNextImageKHR(g_vk.dev, g_vk.swapchain, UINT64_MAX, acquire_sem[slot], VK_NULL_HANDLE,
                                           &cur_frame.image));
     }

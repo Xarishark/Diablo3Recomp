@@ -621,7 +621,10 @@ static void present_run(const void *p) {
         if (n++ < 20) LOG("[vk] vkQueuePresentKHR took %llu ms\n", (unsigned long long)(dt / 1000000));
     }
     __atomic_fetch_add(&g_vk_frame_waits[3], 1, __ATOMIC_RELAXED);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) atomic_store_explicit(&present_recreate, 1, memory_order_release);
+    // (OUT_OF_DATE: 1, a new swapchain is needed; SUBOPTIMAL: 2, still works - device.c makes a new one only if the
+    // window's size changed)
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) atomic_store_explicit(&present_recreate, 1, memory_order_release);
+    else if (r == VK_SUBOPTIMAL_KHR) { int z = 0; atomic_compare_exchange_strong(&present_recreate, &z, 2); }
     else if (r != VK_SUCCESS) {
         static int n;
         if (n++ < 10) LOG("[vk] present failed: %d\n", r);
@@ -648,7 +651,7 @@ void rec_QueuePresentKHR(VkSemaphore wait, VkSwapchainKHR swapchain, uint32_t im
     publish();
     ENQ_END();
 }
-bool rec_present_recreate(void) { return atomic_exchange_explicit(&present_recreate, 0, memory_order_acq_rel) != 0; }
+int rec_present_recreate(void) { return atomic_exchange_explicit(&present_recreate, 0, memory_order_acq_rel); }
 
 // ================================================================== commands
 // Scalar arguments: a struct of the command buffer and the values, made by a macro from the parameter list.

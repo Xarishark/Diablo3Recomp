@@ -975,8 +975,10 @@ static void key_stick(KeyStick *k, int keys, bool menu, float menu_speed, int32_
         if (dx || dy) {
             float goal = atan2f((float)dy, (float)dx);
             bool fresh = !k->has || (!k->keys && menu && now - k->off > 500000000ull);
-            // (two keys pressed together - within 10 ms, as yuzu - give the diagonal at once)
-            if (fresh || now - k->t < 10000000ull) k->ang = goal;
+            // (two keys pressed together - within 10 ms, as yuzu - give the diagonal at once; a change bigger than the
+            // aperture jumps right here: left to the turn above, this read still gave the old angle - up then right
+            // read as one more up, in menus a second step the wrong way (GitHub #22, ovechkin61))
+            if (fresh || now - k->t < 10000000ull || fabsf(ks_wrap(goal - k->ang)) > KS_APERTURE) k->ang = goal;
             k->goal = goal, k->has = true;
         }
         if (!keys) k->off = now;
