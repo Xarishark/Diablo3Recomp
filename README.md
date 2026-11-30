@@ -99,6 +99,18 @@ Earlier releases: see [CHANGELOG.md](CHANGELOG.md).
 
 Later starts go straight into the game.
 
+## Updating to a new version
+Everything of yours (saves, settings, the unpacked game, DLC and voice packs) is in the `data` folder, so you keep
+that and replace the rest (GitHub #32):
+1. Back up your `data\save` folder, just in case.
+2. Download the newest release zip and unzip it to a new folder.
+3. Move your old `data` folder into the new folder (replace its empty `data` folder).
+4. Start `Diablo3Recomp.exe` from the new folder. When a version changes the game code, the first start builds it
+   again once (the same progress window, 15-45 minutes); you don't need your NSPs or `prod.keys` again.
+
+Then you can delete the old folder. What changed in each version is in `CHANGELOG.txt` (and the "What's new" list
+at the top of this page).
+
 **The PC Settings menu's lettering:** free look-alike fonts are built in. If you also have Diablo III on PC, the setup
 uses Diablo's own fonts from that install (found by itself in the usual places, or pick its folder in PC Settings >
 Video > Menu fonts) - copied on your PC only.
