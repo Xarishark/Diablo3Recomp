@@ -42,6 +42,11 @@ MOD_ENTRIES = [
     0x79ff40,  # ExperienceAdd (experience multiplier, GitHub #22)
     0x47ffb0,  # ActorCommonData::ModifyCurrencyAmount (gold multiplier, GitHub #22)
     0x775cd0,  # ChallengeRiftHandleChallengeRewards (unlimited Challenge Rift rewards, GitHub #22)
+    0x503df0,  # the item durability change (owner ACD, item ACD, delta): losses skipped (items don't wear out, GitHub #22)
+    0x4b8530,  # Dark Alchemy "can this node be unlocked" (altars need no ingredients, GitHub #22)
+    0x96b4c0,  # Dark Alchemy node cost taken on the server (altars need no ingredients, GitHub #22)
+    0x419ec0,  # the console HUD's buff bar: add / refresh one buff's box (no box for buffs without icon art, GitHub #31)
+    0x961510,  # the server handles the client's messages: D3_TEST_TOUR's waypoint stops (crash hunt, a test only)
 ]
 # Instruction variants, switched at run time (d3_mods_word: 0 = the game's own instruction): main offset ->
 # (the original word, checked by gen.py; [the variant word]) or [(a number, C written by hand)]. d3_mods.c k_sites has

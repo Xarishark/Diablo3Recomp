@@ -1040,7 +1040,8 @@ static void tab_mods(void) {
     static const char *loot[D3L_COUNT] = {"Normal", "Always Ancient", "Always Primal", "No Primal", "No Ancient"};
     int li = g_settings.d3_loot >= 0 && g_settings.d3_loot < D3L_COUNT ? g_settings.d3_loot : 0;
     if (opt_choice("Legendary Drops", &li, loot, D3L_COUNT, 0,
-                   "Ancient and Primal legendaries: the game's own chance, always, or never. Applies after a restart."))
+                   "Always Ancient: every legendary is at least Ancient, Primals at the game's own chance. Always "
+                   "Primal: every legendary is Primal. No Primal / No Ancient: never. Applies after a restart."))
         g_settings.d3_loot = li;
     opt_end();
 }

@@ -2,6 +2,21 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.8 (2026-11-30)
+- Fixed: the game could stop with "Out of Memory" ("Unable to allocate ... bytes") when entering a rift, taking a
+  bounty or loading a new area, after a while of play. Memory itself wasn't short: the game places each piece of game
+  data it loads in its own spot of a fixed address range, and that range (4 GB on PC so far) got so cut up that
+  there was no gap left for the next big piece. The range is now 8 GB. (#28, #29, #30)
+- Fixed: "Guaranteed Legendaries" made every drop in the game legendary. Monster, chest and cache drops are normal again;
+  the cheat is meant for Kadala's gambles only (Kanai's Cube recipes always make a legendary anyway). (#31)
+- Fixed: "Legendary Drops": Always Ancient now still lets Primals drop at the game's own chance, only real legendaries
+  get the Ancient / Primal rank (not gems, materials or low-level items), and No Primal also covers the season's first
+  greater rift 70 primal. (#31)
+- Fixed: buffs without artwork (most of the offline event buffs from the Mods tab) no longer fill the buff bar with
+  empty green boxes; the buffs still work and the real buffs and procs show again. (#31)
+- Mods: new cheats **Items Don't Wear Out** and **Altars Need No Ingredients** (Season 28's Altar of Rites). (#22)
+- **After updating, the first start builds the game code again, once.**
+
 ## v1.3.7 (2026-11-28)
 - Mods: new cheat **No amiibo Cooldown**: the amiibo Portal works again at once instead of once a day. (#22)
 - If the game stops with "Out of Memory", the log now also says which of the game's memory pools ran out and how full

@@ -140,6 +140,22 @@ uint64_t kernel_phys_mapped(int *pieces) {
     if (pieces) *pieces = k;
     return n;
 }
+// Free address space in the alias region past the SDK's node table (its first 0x3fe00000 bytes): the total and the
+// largest gap, from the mapped regions (Diablo III maps each address region right after reserving it). GitHub #29: the
+// SDK places each block of the game's page arena first-fit with size-class alignment (a 4.3 MB block takes 8 MB), so a
+// small alias region runs out of gaps long before it runs out of bytes. Read without the lock: a diagnostic.
+uint64_t kernel_alias_free(uint64_t *largest) {
+    uint64_t lo = ALIAS_BASE + 0x40000000ull, hi = ALIAS_BASE + ALIAS_SIZE, prev = lo, total = 0, big = 0;
+    for (int i = 0; i < nregions; i++) {
+        uint64_t a = regions[i].addr, e = a + regions[i].size;
+        if (e <= lo || a >= hi) continue;
+        if (a > prev) { total += a - prev; if (a - prev > big) big = a - prev; }
+        if (e > prev) prev = e;
+    }
+    if (hi > prev) { total += hi - prev; if (hi - prev > big) big = hi - prev; }
+    if (largest) *largest = big;
+    return total;
+}
 // Writable guest data regions (heap, mapped/physical memory, module .data): for debug/runtime memory scans.
 int kernel_data_regions(uint64_t *addr, uint64_t *size, int max) {
     int n = 0;

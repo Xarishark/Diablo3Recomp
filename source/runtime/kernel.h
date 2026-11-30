@@ -4,7 +4,7 @@
 
 #include "rt.h"
 
-#define STACK_BASE 0x7200000000ull
+#define STACK_BASE 0x7300000000ull  // (right after the alias region, rt.h)
 #define STACK_SIZE 0x0040000000ull
 
 extern uint64_t g_system_resource_size;  // main.npdm SystemResourceSize (svcGetInfo 16), set at boot

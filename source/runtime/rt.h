@@ -27,9 +27,9 @@ static inline void __attribute__((format(printf, 1, 2))) rt_log(const char *fmt,
 
 // ---- address space layout (guest addresses == host addresses)
 // macOS reserves 0x2_0000_0000-0x70_0000_0000, and guest addresses must fit in 39 bits, so the
-// guest lives in a 12.5 GB window at 0x70_0000_0000 claimed at startup (see main.c).
+// guest lives in a 16.5 GB window at 0x70_0000_0000 claimed at startup (see main.c).
 #define GUEST_LO     0x7000000000ull
-#define GUEST_HI     0x7320000000ull
+#define GUEST_HI     0x7420000000ull
 #define MAIN_BASE    0x7000000000ull
 #define SDK_BASE     0x7004000000ull
 #define HLE_BASE     0x7080000000ull   // fake addresses for host-implemented functions
@@ -39,8 +39,11 @@ static inline void __attribute__((format(printf, 1, 2))) rt_log(const char *fmt,
 #define HLE_HEAP     0x7092000000ull   // guest-visible memory owned by host code
 #define HLE_HEAP_SIZE 0x000E000000ull
 #define ALIAS_BASE   0x7100000000ull   // alias region (svcMapMemory targets)
-#define ALIAS_SIZE   0x0100000000ull
-#define HEAP_BASE    0x7240000000ull
+// 8 GB (hardware: much more). Diablo III's SDK places every block of the game's page arena here first-fit with
+// size-class alignment (a 4.3 MB block takes 8 MB); in 4 GB (3 usable past its 1 GB node table) the largest free gap
+// was under 1 MB after a few minutes of play, and area loads ended in "Unable to allocate N bytes" (GitHub #28/#29/#30)
+#define ALIAS_SIZE   0x0200000000ull
+#define HEAP_BASE    0x7340000000ull
 #define HEAP_MAX     0x00D0000000ull   // 3.25 GB
 
 // ---- loader.c

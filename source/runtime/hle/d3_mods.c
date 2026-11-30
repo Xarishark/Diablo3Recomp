@@ -100,7 +100,8 @@ static const struct { const char *label, *desc; } k_cheats[D3_CHEAT_COUNT] = {
     {"Easy Kill Damage", "Huge damage against what you hit (works with God Mode)."},
     {"Red Damage Numbers", "Floating damage numbers in red."},
     {"Drop Any Item", "Items that normally can't drop can (Staff of Herding parts and others)."},
-    {"Guaranteed Legendaries", "Kadala and Kanai's Cube always give a legendary."},
+    {"Guaranteed Legendaries", "Every Kadala gamble is a legendary (Kanai's Cube recipes always make one anyway). "
+                               "Other drops are not changed."},
     {"Socket Any Gem Anywhere", "Any gem goes into any socket."},
     {"Auto Pickup", "Loot - gear and gems too - is picked up by walking near it."},
     {"God Mode", "Your hero can't be hurt or stopped (also infinite resource)."},
@@ -119,6 +120,10 @@ static const struct { const char *label, *desc; } k_cheats[D3_CHEAT_COUNT] = {
                                    "They keep their old season: with this off they are offered Rebirth again."},
     {"No amiibo Cooldown", "The amiibo Portal works again at once, not once a day (both the Loot Goblin and the "
                            "other amiibo)."},
+    {"Items Don't Wear Out", "Equipped items lose no durability, not in fights and not when you die, so they never "
+                             "need repair. Items that are already damaged stay as they are until repaired."},
+    {"Altars Need No Ingredients", "Altar of Rites nodes unlock without their materials or items, and nothing is "
+                                   "taken (an item you offer anyway is kept)."},
 };
 const char *d3_cheat_info(int i, const char **desc) {
     if (i < 0 || i >= D3_CHEAT_COUNT) return "";
@@ -153,7 +158,7 @@ static _Atomic int g_init;
 static int g_season, g_loot, g_cr, g_xp = 1, g_gold = 1, g_mats = 1, g_stash;
 static uint32_t g_buffs, g_cheats;
 static float g_move = 1, g_atk = 1;
-static struct { uint64_t addr; uint32_t word; } g_words[NSITES];
+static struct { uint64_t addr; uint32_t word; bool gamble; } g_words[NSITES];
 static int g_nwords;
 static void cr_load(void);
 static void init(void) {
@@ -179,7 +184,10 @@ static void init(void) {
         if (!(g_cheats & D3C_CHALLENGE)) g_cheats &= ~D3C_CRFARM;
         if (!g_season) g_cheats &= ~D3C_KEEPSEASON;
         for (int i = 0; i < NSITES; i++)
-            if (g_cheats & k_sites[i].cheat) g_words[g_nwords].addr = MAIN + k_sites[i].off, g_words[g_nwords++].word = k_sites[i].word;
+            if (g_cheats & k_sites[i].cheat) {
+                g_words[g_nwords].addr = MAIN + k_sites[i].off, g_words[g_nwords].word = k_sites[i].word;
+                g_words[g_nwords++].gamble = k_sites[i].cheat == D3C_LEGCHANCE;
+            }
         if (g_cheats & D3C_CHALLENGE) cr_load();
         if (g_season || g_buffs || g_cheats || g_loot || g_move != 1 || g_atk != 1 || g_xp != 1 || g_gold != 1 || g_mats != 1 || g_stash)
             LOG("[d3mods] season %d, buffs %#x, cheats %#x (%d code sites), legendary drops %d, speed x%.2f, attack x%.2f, "
@@ -191,12 +199,31 @@ static void init(void) {
 int d3_mods_season(void) { init(); return g_season; }
 static bool cheat(uint32_t bit) { init(); return (g_cheats & bit) != 0; }
 
+// (GitHub #31) Guaranteed Legendaries: d3hack's five sites (0x88f92c..0x88fae0) are in the treasure-class roll every drop
+// goes through (main+0x88f2e0), so every drop anywhere was a legendary. Kanai's Cube makes its legendaries without that
+// roll (main+0x7dee00 / 0x882340 set the quality themselves). Kadala's gamble (main+0x497d80 -> 0x892d10 -> 0x88b670 ->
+// 0x88f2e0) sets in its loot parameters "no magic find" (+0x20) and "the crafters' ancient chance" (+0x40); monster,
+// chest and cache drops don't set both. At the sites x23 is those parameters (the roll's x0, main+0x88f8ec).
+enum { LP_VENDOR = 0x14, LP_NO_MF = 0x20, LP_CRAFTER_ANCIENT = 0x40 };
+static bool gamble_roll(void) {
+    Cpu *c = kernel_current_cpu();
+    uint64_t p = c ? c->x[23] : 0;
+    if (p < 0x10000 || (p & 3)) return false;
+    bool yes = LD32(p + LP_NO_MF) && LD32(p + LP_CRAFTER_ANCIENT);
+    if (getenv("D3_MODS_LOG")) {
+        static int n;
+        if (n++ < 24)
+            LOG("[d3mods] guaranteed legendaries: roll with no magic find %u, crafter chance %u, vendor %u -> %s\n",
+                LD32(p + LP_NO_MF), LD32(p + LP_CRAFTER_ANCIENT), LD32(p + LP_VENDOR), yes ? "legendary" : "the game's");
+    }
+    return yes;
+}
 // The generated code's instruction variants (tools/gen.py, d3_gen_patch.py MOD_VARIANTS): the word to run instead, 0 = the
 // game's own instruction.
 uint32_t d3_mods_word(uint64_t addr) {
     init();
     for (int i = 0; i < g_nwords; i++)
-        if (g_words[i].addr == addr) return g_words[i].word;
+        if (g_words[i].addr == addr) return g_words[i].gamble && !gamble_roll() ? 0 : g_words[i].word;
     return 0;
 }
 
@@ -218,13 +245,18 @@ enum { F_MOVESPEED = 0x0c8000, F_ATKSPEED = 0x6cc700, F_INSLOT = 0x489280, F_ANC
        O_APPGLOBALS = 0x1905610, GOT_APPGLOBALS = 0x114a840,
        F_PUBFILE = 0x066b10, F_PUBFILE_DONE = 0x070850, F_CR_DATA = 0x185f70, F_CR_FAILED = 0x185aa0, F_CR_SAVE = 0x04edc0,
        F_CR_GRANT = 0x7764e0, F_SEASON_NUM = 0x72e090, F_IS_SEASONAL = 0x4c8df0,
-       F_XP_ADD = 0x79ff40, F_CURRENCY = 0x47ffb0, F_CR_HANDLE = 0x775cd0, F_ATTRGETI = 0x46fb20 };
+       F_XP_ADD = 0x79ff40, F_CURRENCY = 0x47ffb0, F_CR_HANDLE = 0x775cd0, F_ATTRGETI = 0x46fb20,
+       F_DURABILITY = 0x503df0, F_DEATH_DURABILITY = 0x841ac0, F_IS_LEGENDARY = 0x4f48e0, F_ALWAYS_ANCIENT = 0x50e910,
+       F_CAN_ANCIENT = 0x504f90 };
 // attribute ids (d3hack attributes.hpp, checked for 2.7.7 by Diablo III Mobile)
 enum { A_INVULNERABLE = 0x69, A_APS_TOTAL = 0xc9, A_IMMUNE_KNOCKBACK = 0x12d, A_STUN_IMMUNE = 0x134, A_FREEZE_IMMUNE = 0x13a,
        A_SLOWDOWN_IMMUNE = 0x14b, A_GETHIT_IMMUNE = 0x14c, A_FEAR_IMMUNE = 0x231, A_IMMUNE_CHARM = 0x2c7, A_IMMUNE_BLIND = 0x2c8,
-       A_GOD = 0x44d, A_ITEMS_INDESTRUCTIBLE = 0x4c0, A_RECEIVED_SEASONAL_LEGENDARY = 0x519, A_SHARED_STASH_SLOTS = 0x9 };
+       A_GOD = 0x44d, A_ITEMS_INDESTRUCTIBLE = 0x4c0, A_RECEIVED_SEASONAL_LEGENDARY = 0x519, A_SHARED_STASH_SLOTS = 0x9,
+       A_LEVEL = 0x39, A_DURABILITY_CUR = 0x17c };
 // LootSpecifier as LootRollForAncientLegendary reads it (Diablo III Mobile: d3hack's struct is 4 bytes off here)
-enum { LS_CRAFTER_CHANCE = 0x64, LS_NO_ANCIENT = 0x68, LS_NO_PRIMAL = 0x6c, LS_ANCIENT_RANK = 0xd8 };
+// (+ the item's GBID, its legendary item level, the looter's level, "crafted": GitHub #31)
+enum { LS_GBID = 0x8, LS_ILVL = 0x1c, LS_LEVEL = 0x28, LS_IS_CRAFTER = 0x40, LS_CRAFTER_CHANCE = 0x64, LS_NO_ANCIENT = 0x68,
+       LS_NO_PRIMAL = 0x6c, LS_ANCIENT_RANK = 0xd8 };
 
 // d3hack _lobby.hpp FlagsAreFun
 static void flags_are_fun(void) {
@@ -306,13 +338,29 @@ bool d3_no_icon(uint32_t gbid);
 static int rift_close(Cpu *c, uint64_t addr);
 static void rift_close_test(Cpu *c);
 static uint64_t g_test_thread;  // (D3_TEST_RIFT_CLOSE: the thread that sets the world up)
+static void tour_step(Cpu *c, uint64_t addr);
+static uint64_t g_tour_thread;  // (D3_TEST_TOUR: the server thread, set at sInitializeWorld)
 extern uint64_t kernel_current_thread_id(void);
+// (GitHub #31) the console HUD's buff bar: add / refresh a box (main+0x419ec0), a buff's icon (main+0x3b82a0: the power's
+// TAG_POWER_BUFF_n_ICON, else its own icon), the game's icon table lookup (main+0xf27e0: 1 = found; table 2 = buff icons)
+enum { F_HUD_BUFF = 0x419ec0, F_BUFF_ICON = 0x3b82a0, F_ICON_FIND = 0xf27e0, ICONS_BUFFS = 2 };
+static void buff_box_hidden(uint32_t sno, uint32_t index, uint32_t icon, uint32_t kind) {  // (logged once each)
+    static uint64_t seen[64];
+    static int nseen;
+    uint64_t key = (uint64_t)sno << 32 | index;
+    for (int i = 0; i < nseen; i++)
+        if (seen[i] == key) return;
+    if (nseen == 64) return;
+    seen[nseen++] = key;
+    LOG("[d3mods] buff bar: power %#x buff %u has no icon art (icon %#x, kind %u): no box\n", sno, index, icon, kind);
+}
 
 // A whole function answered here: returns 1 = handled (the game function returns at once with x0 / s0 as set).
 int d3_mods_fn(Cpu *c, uint64_t addr) {
     if (t_pass == addr) { t_pass = 0; return 0; }  // (call_orig: the game's own function)
     init();
     if (g_test_thread && kernel_current_thread_id() == g_test_thread) rift_close_test(c);
+    if (g_tour_thread && kernel_current_thread_id() == g_tour_thread) tour_step(c, addr);
     switch (addr) {
     case MAIN + F_MOVESPEED:  // d3hack MoveSpeed: float CPlayerGetMoveSpeedForStickInput(ACD *, Player *, SNO, float)
         if (g_move == 1) return 0;
@@ -337,20 +385,42 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
     case MAIN + F_ANCIENT: {  // LootRollForAncientLegendary(LootSpecifier *, ACDID looter)
         if (!g_loot) return 0;
         uint64_t spec = c->x[0];
-        if (g_loot == D3L_NO_PRIMAL || g_loot == D3L_NO_ANCIENT) {  // the game's own roll, with its "no ancient / primal" flag set
-            ST32(spec + (g_loot == D3L_NO_ANCIENT ? LS_NO_ANCIENT : LS_NO_PRIMAL), 1);
+        if (g_loot == D3L_NO_ANCIENT) {  // the game's own roll with its "no ancient" flag: it returns at once
+            ST32(spec + LS_NO_ANCIENT, 1);
             return 0;
         }
-        uint32_t looter = (uint32_t)c->x[1];  // d3hack ForceAncient + AugmentSpecifier: the rank written, no roll
-        ST32(spec + LS_CRAFTER_CHANCE, 0);
-        ST32(spec + LS_NO_ANCIENT, 0);
-        ST32(spec + LS_ANCIENT_RANK, g_loot == D3L_PRIMAL ? 2 : 1);
-        uint64_t acd = gcall3(c, F_ACDGET, looter, 0, 0);
-        if (acd) gcall3(c, F_ATTRSETI, acd, A_RECEIVED_SEASONAL_LEGENDARY, 0);
+        if (g_loot == D3L_NO_PRIMAL) {  // the game's own roll with its "no primal" flag. (GitHub #31) Its seasonal "first
+            // solo greater rift 70 gives a primal" (main+0x88e1c8) ignores that flag: that one is kept ancient
+            ST32(spec + LS_NO_PRIMAL, 1);
+            call_orig(c, addr);
+            if (LD32(spec + LS_ANCIENT_RANK) == 2) ST32(spec + LS_ANCIENT_RANK, 1);
+            return 1;
+        }
+        if (g_loot == D3L_ANCIENT) {  // (GitHub #31) the game's own roll first: primals at its own chance (and the
+            // season's greater rift 70 primal); every legendary it could make ancient is at least ancient
+            ST32(spec + LS_NO_ANCIENT, 0);
+            call_orig(c, addr);
+        }
+        // (GitHub #31) only items the game itself rolls for (main+0x88df18..0x88df6c): a legendary of item level 70 (or
+        // crafted by a level 70) that can be ancient. The rank used to go on every item through here (main+0x88d290
+        // sends any specific-item drop: gems, materials, potions...). (d3hack's RECEIVED_SEASONAL_LEGENDARY reset is
+        // left out: its key lacked the 0xfffff000 part, so it never did anything but store a stray value)
+        uint32_t gbid = LD32(spec + LS_GBID);
+        bool lvl70 = (int32_t)LD32(spec + LS_ILVL) >= 70 || (LD32(spec + LS_IS_CRAFTER) && (int32_t)LD32(spec + LS_LEVEL) >= 70);
+        bool ok = lvl70 && (uint32_t)gcall3(c, F_IS_LEGENDARY, gbid, 0, 0) != 0 &&
+                  ((uint32_t)gcall3(c, F_ALWAYS_ANCIENT, gbid, 0, 0) != 0 || (uint32_t)gcall3(c, F_CAN_ANCIENT, gbid, 0, 0) != 0);
+        uint32_t was = LD32(spec + LS_ANCIENT_RANK);
+        if (ok) ST32(spec + LS_ANCIENT_RANK, g_loot == D3L_PRIMAL ? 2 : was < 1 ? 1 : was);
+        if (getenv("D3_MODS_LOG")) {
+            static int n;
+            if (n++ < 30) LOG("[d3mods] legendary drops: item %#x %s, rank %u -> %u\n", gbid, ok ? "eligible" : "not eligible",
+                              was, LD32(spec + LS_ANCIENT_RANK));
+        }
         return 1;
     }
     case MAIN + F_INITWORLD:  // d3hack sInitializeWorld hook: after the world is set up, on the local server
         if (getenv("D3_TEST_RIFT_CLOSE")) g_test_thread = kernel_current_thread_id();  // (the server side: rift_close_test)
+        if (getenv("D3_TEST_TOUR")) g_tour_thread = kernel_current_thread_id();  // (the server side: tour_step)
         if (!(g_cheats & (D3C_GOD | D3C_DBGFLAGS | D3C_COSMETICS)) && !g_stash) return 0;
         call_orig(c, addr);
         if (gcall3(c, F_SRVLOCAL, 0, 0, 0) & 1 && !(gcall3(c, F_STARTUP, 0, 0, 0) & 1)) {
@@ -411,6 +481,27 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
     case 0x70008875d0ull:  // Kanai's Cube material consumption -> nothing taken
         if (!cheat(D3C_CUBE)) return 0;
         return 1;
+    case 0x70004b8530ull: {  // Dark Alchemy (the Altar of Rites): "can this node be unlocked" (ACD *, node 0..29, item to
+        // sacrifice or NULL) -> -1 yes, 0x58 a cost not met, 0x34 an item needed. The altar's window sends the unlock
+        // (message 0x24f, main+0x17a460) only on -1, so every node answers yes; which nodes are open next
+        // (main+0x4b8230) and "already unlocked" (main+0x4b81e0) stay the game's (GitHub #22)
+        if (!cheat(D3C_ALTAR)) return 0;
+        uint64_t acd = c->x[0];
+        uint32_t node = (uint32_t)c->x[1];
+        call_orig(c, addr);
+        if (acd && node < 30 && (uint32_t)c->x[0] != 0xffffffffu) {
+            if (getenv("D3_MODS_LOG")) { static int n; if (n++ < 20) LOG("[d3mods] altar node %u: %#x -> ok\n", node, (uint32_t)c->x[0]); }
+            c->x[0] = 0xffffffffu;
+        }
+        return 1;
+    }
+    case 0x700096b4c0ull:  // the server's Dark Alchemy node cost (ACD *, node, item): materials (ModifyCurrencyAmount,
+        // reason 7), items and the sacrificed item taken -> nothing taken, 1 (main+0x96be00 then sets the node's bit of
+        // the unlocked-nodes attribute 0x5c9)
+        if (!cheat(D3C_ALTAR)) return 0;
+        if (getenv("D3_MODS_LOG")) LOG("[d3mods] altar node %u unlocked, nothing taken\n", (uint32_t)c->x[1]);
+        c->x[0] = 1;
+        return 1;
     case MAIN + F_CLOSING: case MAIN + F_WAIT:
         return rift_close(c, addr);
     case MAIN + F_XP_ADD: {  // (GitHub #22) ExperienceAdd(ACD *, uint64 amount, ?, BOOL first): what a hero earns, before the
@@ -463,6 +554,23 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
             (uint32_t)c->x[1], LD32(c->x[0] + PL_LAST_CR_REWARD));
         ST32(c->x[0] + PL_LAST_CR_REWARD, 0);
         return 0;
+    case MAIN + F_DURABILITY: {  // the game's one durability change, void (ACD *owner, ACD *item, int delta): -1 for each
+        // equipped item every few seconds of fighting (main+0x504410), -(a part of the maximum) on death (main+0x841ac0),
+        // + the maximum on repair (main+0x8804e0). Items Don't Wear Out skips the losses; repairs still work (GitHub #22)
+        int32_t delta = (int32_t)c->x[2];
+        bool skip = delta < 0 && cheat(D3C_NOWEAR);
+        if (!getenv("D3_MODS_LOG")) return skip ? 1 : 0;
+        uint64_t a0 = c->x[0], a1 = c->x[1], a2 = c->x[2], item = a1;  // (test log: the item's DURABILITY_CUR before
+        uint32_t key = A_DURABILITY_CUR | 0xfffff000u;                  // and after; the raw value)
+        int32_t was = item ? (int32_t)gcall3(c, F_ATTRGETI, item, key, 0) : 0;
+        if (!skip) { c->x[0] = a0, c->x[1] = a1, c->x[2] = a2; call_orig(c, addr); }
+        int32_t now = item ? (int32_t)gcall3(c, F_ATTRGETI, item, key, 0) : 0;
+        static int n;
+        if (n++ < 60)
+            LOG("[d3mods] durability %+d for item ACD %#x: %d -> %d%s\n", delta, item ? LD32(item) : 0u, was, now,
+                skip ? " (Items Don't Wear Out)" : "");
+        return 1;
+    }
     case MAIN + F_GAME_ERROR: {  // void ErrorReport(ErrorCode, const char *msg): what stopped the game, for its log
         // (GitHub: a rare crash entering a rift was the game's own "Out of Memory Error", code 0x82, with nothing
         // in the log about where: the message, the caller chain and how much memory the game had mapped)
@@ -499,7 +607,35 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
                     (unsigned long long)(LD64(dflt + 0x10) >> 20), (unsigned long long)(LD64(dflt + 0x18) >> 20),
                     (unsigned long long)LD64(dflt + 0x20));
         }
+        if (code == 0x82) {  // (GitHub #29) the page arena the asset caches use (main+0xa39a00 class; +0x18 budget, +0x20
+            // asked, +0x28 mapped, +8 large blocks) and the address space its blocks need
+            extern uint64_t kernel_alias_free(uint64_t *largest);
+            uint64_t ar = M64(0x1a50660), big = 0, fr = kernel_alias_free(&big);
+            if (ar)
+                LOG("[d3]   page arena %llx: budget %llu MB, asked %llu MB, mapped %llu MB in %u blocks\n",
+                    (unsigned long long)ar, (unsigned long long)(LD64(ar + 0x18) >> 20),
+                    (unsigned long long)(LD64(ar + 0x20) >> 20), (unsigned long long)(LD64(ar + 0x28) >> 20),
+                    (unsigned)LD32(ar + 8));
+            LOG("[d3]   alias region free %llu MB, largest gap %llu KB\n", (unsigned long long)(fr >> 20),
+                (unsigned long long)(big >> 10));
+        }
         return 0;
+    }
+    case MAIN + F_HUD_BUFF: {  // (GitHub #31) void (Player *, buff record {power SNO, buff index}, kind 1..3, stack count):
+        // the HUD's buff bar above the health globe (14 boxes) adds or refreshes a buff's box; main+0x41a3c0 calls it for
+        // each of the hero's buffs every frame. The box's art is the buff's icon looked up as the box builder does
+        // (main+0x4166c8); most offline event buffs of the Mods tab have none on the Switch and showed an empty green frame
+        // each, crowding out the real ones. Those get no box (nothing else changes: the buff works, Character Details lists
+        // it, no other box is pushed out); the caller skips a buff without a box (main+0x41a570)
+        if (!g_buffs || !c->x[1] || getenv("D3_SHOW_EMPTY_BUFFS")) return 0;
+        uint64_t a0 = c->x[0], a1 = c->x[1], a2 = c->x[2], a3 = c->x[3];  // (this runs before the function's own code)
+        uint32_t icon = (uint32_t)gcall3(c, F_BUFF_ICON, a1, 0, 0);
+        static uint64_t tex;  // (the lookup's texture out; guest memory = host memory)
+        bool art = icon && ((uint32_t)gcall3(c, F_ICON_FIND, ICONS_BUFFS, icon, (uint64_t)(uintptr_t)&tex) & 1);
+        c->x[0] = a0, c->x[1] = a1, c->x[2] = a2, c->x[3] = a3;
+        if (art) return 0;
+        buff_box_hidden(LD32(a1), LD32(a1 + 4), icon, (uint32_t)a2);
+        return 1;
     }
     case MAIN + F_FLAVOR: {  // CRefString ItemFlavorText(GBID) (x8: the result): a cosmetic shown with an emblem says why
         uint32_t gbid = (uint32_t)c->x[0];
@@ -926,6 +1062,48 @@ static void rift_close_test(Cpu *c) {
         *c = saved;
         return;
     }
+    if (!strcmp(mode, "altar")) {  // <frame>:altar: the Altar of Rites' "can node 0 be unlocked" (main+0x4b8530) and the
+        // server's cost for it (main+0x96b4c0), called as the game does, with the hero: their hooks answer for Altars
+        // Need No Ingredients (logged with D3_MODS_LOG); the hero's materials before / after say whether anything was taken
+        static Cpu saved;
+        saved = *c;
+        uint64_t pl = gcall3(c, F_PLFIRST, 0, 0, 0);
+        uint64_t acd = pl ? gcall3(c, F_ACDGET, LD32(pl + 4), 0, 0) : 0;
+        if (!acd) { LOG("[d3mods] test: no hero\n"); *c = saved; return; }
+        char lst[400];
+        int o = 0, costly = -1;
+        for (uint32_t n = 0; n < 30 && o < (int)sizeof lst - 12; n++) {  // (what each node's check answers now)
+            uint32_t r = (uint32_t)gcall3(c, 0x4b8530, acd, n, 0);
+            o += snprintf(lst + o, sizeof lst - o, " %u:%x", n, r == 0xffffffffu ? 0xff : r);
+            if (r != 0xffffffffu && costly < 0) costly = (int)n;
+        }
+        LOG("[d3mods] test: altar checks (ff = can unlock):%s\n", lst);
+        int n = costly >= 0 ? costly : 1;
+        int64_t m0 = 0, m1 = 0;
+        for (uint32_t t = 3; t < 40; t++) m0 += (int64_t)gcall3(c, 0x502430, acd, t, 0);
+        uint32_t paid = (uint32_t)gcall3(c, 0x96b4c0, acd, (uint32_t)n, 0);
+        for (uint32_t t = 3; t < 40; t++) m1 += (int64_t)gcall3(c, 0x502430, acd, t, 0);
+        LOG("[d3mods] test: altar node %d cost step -> %u; all materials %lld -> %lld\n", n, paid, (long long)m0, (long long)m1);
+        *c = saved;
+        return;
+    }
+    if (!strcmp(mode, "dur") || !strcmp(mode, "durhit")) {  // <frame>:dur: the death penalty to durability, as a death
+        // does on the server (main+0x841ac0(ACD *): each equipped item loses its part through main+0x503df0, whose hook
+        // logs each item with D3_MODS_LOG). <frame>:durhit: one step of wear from fighting (main+0x504410(ACD *)). Needs
+        // a hero of level 10 or more and God Mode off (the game's main+0x526f90 skips both otherwise)
+        static Cpu saved;
+        saved = *c;
+        uint64_t pl = gcall3(c, F_PLFIRST, 0, 0, 0);
+        uint64_t acd = pl ? gcall3(c, F_ACDGET, LD32(pl + 4), 0, 0) : 0;
+        if (!acd) { LOG("[d3mods] test: no hero\n"); *c = saved; return; }
+        bool hit = mode[3] == 'h';
+        LOG("[d3mods] test: %s for the hero (level %d)\n", hit ? "wear from fighting" : "death durability penalty",
+            (int32_t)gcall3(c, F_ATTRGETI, acd, A_LEVEL | 0xfffff000u, 0));
+        gcall3(c, hit ? 0x504410 : F_DEATH_DURABILITY, acd, 0, 0);
+        LOG("[d3mods] test: durability test done\n");
+        *c = saved;
+        return;
+    }
     if (!strcmp(mode, "info")) {
         uint32_t t1, t2, t3;
         double orphan = lua_test_call(c, 0x8dcc50, 0, 0, &t1), level = lua_test_call(c, 0x8dbaf0, 0, 0, &t2),
@@ -938,6 +1116,380 @@ static void rift_close_test(Cpu *c) {
     }
     double v = lua_test_call(c, F_CLOSING, 1, 30, NULL);
     LOG("[d3mods] test: DungeonFinderClosingTriggered(30) called, its argument is now %.0f\n", v);
+}
+
+// D3_TEST_TOUR=<start frame>:<seconds per stop>[:any] (crash hunt: the "Out of Memory" players get at area loads): from
+// that frame, every <seconds> the first player is warped to the next waypoint, round and round through every waypoint
+// the game offers (Adventure Mode: all 5 acts), with the call the scripts' PlayerWarpToWaypoint(acd, n) makes (Lua
+// binding main+0x8c18d0 -> main+0x92fc20 -> main+0x813ad0: warp now, or when the world has loaded, or after creating it).
+// Runs on the server thread (set at sInitializeWorld), at the entry of the scripts' Wait - a point where scripts warp
+// players themselves; with ":any", or when no Wait came for two periods, at any other hooked function on that thread
+// (the log says which, "via"). God mode is put on each stop (monsters at waypoints). The first 10 s log which hooks run
+// on the server thread and how often.
+enum { F_WP_TABLE = 0x46f1c0,   // -> T: rows (u64 *T, 0x2c each), count (u64 at T+8). Row +0 act (0/100/../400), +4 flags
+                                //    (bit0 story, bit1 Adventure), +8 world SNO, +0xc level area SNO
+       F_OPEN_WORLD = 0x4caf60, // GameIsOpenWorld (Adventure Mode)
+       F_WP_ACTIVE = 0x7bba60,  // IsWaypointActivated(SGameGlobals *, n) (always 1 in Adventure Mode)
+       F_WARP_WP = 0x813ad0,    // (ACD id, -1, waypoint n) -> 1 = warped / queued / world being created
+       F_SRV_MESSAGES = 0x961510, // the server handles the client's messages (calls the big switch main+0x962d00)
+       WP_ROW = 0x2c };
+// D3_TEST_TOUR options ":packs" (a monster pack at the hero one period after each stop) and ":rifts" (Adventure Mode:
+// waypoint stops, then a town, its obelisk's Nephalem Rift and its levels, a pack at each stop; then waypoints again),
+// ":boss" (with rifts: the Rift Guardian at the last level). work\soak_tour\proposal_rifts.md has the analysis.
+enum { GOT_GAME_TLS = 0x114a8d0,  // GOT: the game context's TLS slot object (the game: ldr x0,[got]; bl 0x93d0)
+       F_TLS_GET = 0x0093d0,      // (slot object) -> the game context of this thread
+       F_SNO_BY_NAME = 0x748450,  // (SNO group, name) -> SNO or -1 (group 1 actors, 0x30 worlds)
+       F_ACTOR_NEXT = 0x86c390,   // (u64 it[2] = {0xffff, 0}) -> the next server actor (0x290 bytes) or 0
+       F_PORTAL_DEST = 0x86cc80,  // (Actor *, u32 dest[3]) -> dest[0] = the world SNO a portal leads to (-1: no portal)
+       F_USE_PORTAL = 0x7ce4a0,   // (portal ACD *, user ACD *): what clicking a portal does (gizmo use 0x7cef00)
+       F_WORLD_SNO = 0x677280,    // (world id) -> world SNO
+       F_RIFT_LEVEL = 0x6778c0,   // (world SNO) -> rift level 1..10, -1 = not a rift level
+       F_RIFT_WORLD = 0x677a10,   // (rift level 1..10) -> its world SNO (X1_LR_Level_NN) or -1
+       F_WARP_WORLD = 0x7b9670,   // (ACD id, world SNO, start -1 = the world's own, 10, leader 0; s0 0): PlayerWarpToWorld
+       F_RIFT_VOTE = 0x7767f0,    // (obelisk ACD id, Player *): the obelisk's "open rift" vote (gizmo type 0x4e)
+       F_RIFT_ACCEPT = 0x77a560,  // (tier -1 = Nephalem Rift, Player *, pay 0) = CMSG_RIFT_START_ACCEPTED; alone it opens
+       F_RIFT_ENTER = 0x77c8a0,   // (Player *) -> 0x77b040(P, 0x10): through the open rift's portal into level 1
+       F_PLAYER_ODD = 0x5270e0,   // (Player *) != 0: 0x77b040 would assert (fatal) - never enter then
+       F_SPAWN = 0x936160,        // (actor name, at ACD id, 0, 1, 0, 0x19, 0) -> new ACD id or -1 (ActorSpawnMonster)
+       GIZMO_OBELISK = 0x4e,      // ACD +0x148 gizmo type of the rift obelisk
+       ACD_WORLD = 0xa0, ACD_GIZMO = 0x148, ACTOR_ACD = 0x10, ACTOR_SNO = 0x14,
+       RS_FLAGS = 0x8, RS_TIER = 0x14, RS_OBELISK = 0x18, RS_PORTAL = 0x1c,         // rift state: ctx +0x58 -> +0x738
+       DF_COUNT = 0x58c, DF_WORLD0 = 0x1cc, DF_NAME0 = 0x1dc, DF_FINDER0 = 0x21c, DF_STRIDE = 0x60 };  // +0x6e8
+static int g_tour_rifts, g_tour_packs, g_tour_boss;
+static uint64_t tour_srv(Cpu *c, uint32_t off) {  // the server game's +off (0x738 rift state, 0x6e8 dungeon finder)
+    uint64_t ctx = gcall3(c, F_TLS_GET, LD64(M64(GOT_GAME_TLS)), 0, 0);
+    uint64_t g = ctx ? LD64(ctx + 0x58) : 0;
+    return g ? LD64(g + off) : 0;
+}
+static uint64_t tour_actor_acd(Cpu *c, uint64_t actor) {
+    uint32_t id = LD32(actor + ACTOR_ACD);
+    return id == 0xffffffffu ? 0 : gcall3(c, F_ACDGET, id, 0, 0);
+}
+static int tour_row_ok(Cpu *c, uint64_t rows, uint32_t i, int ow) {  // (the waypoint tour's own test)
+    uint64_t r = rows + (uint64_t)i * WP_ROW;
+    if (LD32(r + 8) == 0xffffffffu || (ow ? !(LD8(r + 4) & 2) : !(LD8(r + 4) & 1))) return 0;
+    return ow || (gcall3(c, F_WP_ACTIVE, gcall3(c, F_GAMEGLOBALS, 0, 0, 0), i, 0) & 1);
+}
+static uint32_t tour_find_obelisk(Cpu *c, uint32_t world) {  // the rift obelisk's ACD id in that world, or -1
+    static uint64_t it[2];
+    static const char name[] = "x1_OpenWorld_LootRunObelisk_B";
+    uint32_t sno = (uint32_t)gcall3(c, F_SNO_BY_NAME, 1, (uint64_t)(uintptr_t)name, 0);
+    it[0] = 0xffff, it[1] = 0;
+    for (int k = 0; k < 0x10000; k++) {
+        uint64_t a = gcall3(c, F_ACTOR_NEXT, (uint64_t)(uintptr_t)it, 0, 0);
+        if (!a) break;
+        uint64_t acd = tour_actor_acd(c, a);
+        if (!acd || LD32(acd + ACD_WORLD) != world) continue;
+        if (LD32(acd + ACD_GIZMO) == GIZMO_OBELISK || (sno != 0xffffffffu && LD32(a + ACTOR_SNO) == sno)) {
+            LOG("[tour] rift: obelisk ACD %#x (gizmo type %#x, actor SNO %#x, %s SNO %#x)\n", LD32(a + ACTOR_ACD),
+                LD32(acd + ACD_GIZMO), LD32(a + ACTOR_SNO), name, sno);
+            return LD32(a + ACTOR_ACD);
+        }
+    }
+    return 0xffffffffu;
+}
+static uint64_t tour_find_portal(Cpu *c, uint32_t world, uint32_t to) {  // ACD * of a portal in that world leading to
+    static uint64_t it[2];                                               // world SNO `to`, or 0
+    static volatile uint32_t dest[4];
+    it[0] = 0xffff, it[1] = 0;
+    for (int k = 0; k < 0x10000; k++) {
+        uint64_t a = gcall3(c, F_ACTOR_NEXT, (uint64_t)(uintptr_t)it, 0, 0);
+        if (!a) break;
+        uint64_t acd = tour_actor_acd(c, a);
+        if (!acd || LD32(acd + ACD_WORLD) != world) continue;
+        dest[0] = dest[1] = dest[2] = dest[3] = 0xffffffffu;
+        gcall3(c, F_PORTAL_DEST, a, (uint64_t)(uintptr_t)dest, 0);
+        if (dest[0] == to) return acd;
+    }
+    return 0;
+}
+static void tour_pack(Cpu *c, uint32_t acd, int stop, uint32_t wsno, int level) {  // D3_TOUR_PACK="name[*n],..."
+    static char list[512], logb[640];
+    const char *e = getenv("D3_TOUR_PACK");
+    snprintf(list, sizeof list, "%s", e && *e ? e :
+             "Spawner_Amiibo_Demons*1,ZombieSkinny_A*6,FallenGrunt_A*6,Skeleton_A*6,TriuneCultist_A*4");
+    int len = 0, made = 0, asked = 0;
+    logb[0] = 0;
+    for (char *s = list; s && *s;) {
+        char *next = strchr(s, ',');
+        if (next) *next++ = 0;
+        char *star = strchr(s, '*');
+        int cnt = star ? atoi(star + 1) : 1;
+        if (star) *star = 0;
+        if (cnt < 1) cnt = 1;
+        if (cnt > 40) cnt = 40;
+        int ok = 0;
+        for (int i = 0; i < cnt; i++) {
+            c->x[3] = 1, c->x[4] = 0, c->x[5] = 0x19, c->x[6] = 0;  // (as ActorSpawnMonster(name, actor) passes them)
+            if ((uint32_t)gcall3(c, F_SPAWN, (uint64_t)(uintptr_t)s, acd, 0) != 0xffffffffu) ok++;
+        }
+        made += ok, asked += cnt;
+        if (len < (int)sizeof logb - 80) len += snprintf(logb + len, sizeof logb - len, " %s %d/%d", s, ok, cnt);
+        s = next;
+    }
+    LOG("[tour] stop %d: pack at the hero (world %#x, rift level %d):%s - %d of %d spawned\n", stop, wsno, level, logb,
+        made, asked);
+}
+static void tour_boss(Cpu *c, uint32_t acd) {  // as D3_TEST_RIFT_CLOSE=<f>:fill: bar full + the last kill's event
+    uint64_t g = gcall3(c, F_GAMEGLOBALS, 0, 0, 0);
+    if (!g) return;
+    float p = 1.0f;
+    if (!(LD32(g + 0x260) & 0x7fffffff)) memcpy((void *)(uintptr_t)(g + 0x260), &p, 4);
+    memcpy(&p, (const void *)(uintptr_t)(g + 0x260), 4);
+    gcall3(c, F_RIFT_FRACTION, 0, 0, 0);
+    float f = s_get(c, 0);
+    if (!(f > 0)) { LOG("[tour] rift: no progress bar to fill (%g)\n", f); return; }
+    float v = p / f;
+    memcpy((void *)(uintptr_t)(g + 0x260), &v, 4);
+    static const char ev[] = "LRALLMONSTERSKILLED";
+    gcall3(c, F_EVENT_SEND, (uint64_t)(uintptr_t)ev, acd, 0);
+    LOG("[tour] rift: progress %g -> %g (full), LRALLMONSTERSKILLED sent: the Rift Guardian comes\n", p, v);
+}
+static void tour_rift_levels(Cpu *c) {  // what the rift scripts set up (DungeonFinderAddLevel)
+    uint64_t df = tour_srv(c, 0x6e8);
+    uint32_t k = df ? LD32(df + DF_COUNT) : 0;
+    LOG("[tour] rift: %u levels set up%s\n", k, k ? ":" : " (yet)");
+    for (uint32_t i = 0; i < k && i < 10; i++) {
+        uint64_t r = df + (uint64_t)i * DF_STRIDE;
+        LOG("[tour]   level %u: world %#x, \"%.63s\", finder %#x\n", i + 1, LD32(r + DF_WORLD0),
+            (const char *)(uintptr_t)(r + DF_NAME0), LD32(r + DF_FINDER0));
+    }
+}
+// One period of the packs / rifts tour. 1 = it did this period's step, 0 = the normal waypoint stop happens now.
+static int tour_extra(Cpu *c, uint64_t pl, uint32_t acd, uint64_t rows, uint32_t n, int ow, int *stops) {
+    static int want_pack, phase, tries, between, town_k, town_fail, runs, from = -1, fell_back, boss_done;
+    static const int32_t k_town_act[] = {0, 100, 200, 400};  // (Act IV has no town of its own)
+    uint64_t pacd = gcall3(c, F_ACDGET, acd, 0, 0);
+    uint32_t world = pacd ? LD32(pacd + ACD_WORLD) : 0xffffffffu;
+    uint32_t wsno = world != 0xffffffffu ? (uint32_t)gcall3(c, F_WORLD_SNO, world, 0, 0) : 0xffffffffu;
+    int cur = wsno != 0xffffffffu ? (int)gcall3(c, F_RIFT_LEVEL, wsno, 0, 0) : -1;
+    if (!pacd) return 0;
+    if (want_pack) {  // a stop was reached one period ago: its fight now, the next move one period later
+        want_pack = 0;
+        tour_pack(c, acd, *stops, wsno, cur);
+        return 1;
+    }
+    if (g_tour_rifts && !ow) { LOG("[tour] rifts need Adventure Mode: waypoints + packs only\n"); g_tour_rifts = 0; }
+    if (!g_tour_rifts) { want_pack = 1; return 0; }
+    uint64_t rs = tour_srv(c, 0x738);
+    uint32_t fl = rs ? LD32(rs + RS_FLAGS) : 0;
+    const char *bs = getenv("D3_TOUR_BETWEEN");  // waypoint stops between two rift runs (default 2)
+    int nbetween = bs ? atoi(bs) : 2;
+    switch (phase) {
+    case 0:  // waypoint stops (the tour_step code), each with a pack
+        if (between++ < nbetween) { want_pack = 1; return 0; }
+        between = 0, phase = 1;
+        // fall through
+    case 1: {  // to a town: the first waypoint of an act (Adventure Mode towns have the obelisk)
+        int w = -1;
+        int32_t act = 0;
+        for (int k = 0; k < 4 && w < 0; k++) {
+            act = k_town_act[town_k++ % 4];
+            for (uint32_t i = 0; i < n && w < 0; i++)
+                if ((int32_t)LD32(rows + (uint64_t)i * WP_ROW) == act && tour_row_ok(c, rows, i, ow)) w = (int)i;
+        }
+        if (w < 0) { LOG("[tour] rift: no town waypoint\n"); phase = 0; return want_pack = 1, 0; }
+        ++*stops;
+        LOG("[tour] stop %d: rift run %d: town waypoint %d (act %d)\n", *stops, runs + 1, w, act / 100 + 1);
+        if (!(g_cheats & D3C_GOD)) enable_god(c);
+        gcall3(c, F_WARP_WP, acd, 0xffffffffu, (uint32_t)w);
+        phase = 2, tries = 0;
+        return 1;
+    }
+    case 2: {  // the obelisk: open a Nephalem Rift (or go into the one already open)
+        if (!rs) { LOG("[tour] rift: no rift state\n"); phase = 0; return want_pack = 1, 0; }
+        if (!(fl & 0x10)) {
+            uint32_t ob = tour_find_obelisk(c, world);
+            if (ob == 0xffffffffu) {
+                if (++tries < 2) return 1;  // (the town may still be loading)
+                LOG("[tour] rift: no obelisk in world %#x\n", wsno);
+                if (++town_fail >= 4) { LOG("[tour] rift: no town with an obelisk: rifts off\n"); g_tour_rifts = 0; }
+                phase = 1;
+                return 1;
+            }
+            town_fail = 0;
+            if (fl & 0x7e) {
+                LOG("[tour] rift: busy (flags %#x)\n", fl);
+                if (++tries < 3) return 1;
+                phase = 0;
+                return want_pack = 1, 0;
+            }
+            if (!(fl & 1)) gcall3(c, F_RIFT_VOTE, ob, pl, 0);
+            gcall3(c, F_RIFT_ACCEPT, 0xffffffffu, pl, 0);
+            fl = LD32(rs + RS_FLAGS);
+            LOG("[tour] rift: vote + accept at obelisk %#x -> flags %#x, tier %d, obelisk %#x, portal %#x\n", ob, fl,
+                (int32_t)LD32(rs + RS_TIER), LD32(rs + RS_OBELISK), LD32(rs + RS_PORTAL));
+        } else {
+            LOG("[tour] rift: one is open already (flags %#x, portal %#x)\n", fl, LD32(rs + RS_PORTAL));
+        }
+        phase = 3, tries = 0;  // (in one period: the rift scripts set up its levels meanwhile)
+        return 1;
+    }
+    case 3: {  // into level 1 through the rift's portal (0x77b040, as joining an open rift does)
+        uint32_t portal = rs ? LD32(rs + RS_PORTAL) : 0xffffffffu;
+        if (!(fl & 0x10) || portal == 0xffffffffu || !gcall3(c, F_ACDGET, portal, 0, 0) ||
+            (gcall3(c, F_PLAYER_ODD, pl, 0, 0) & 1)) {
+            if (++tries < 3) return 1;
+            LOG("[tour] rift: can't go in (flags %#x, portal %#x)\n", fl, portal);
+            phase = 0;
+            return want_pack = 1, 0;
+        }
+        tour_rift_levels(c);
+        ++*stops;
+        LOG("[tour] stop %d: rift run %d: into the rift (portal %#x)\n", *stops, runs + 1, portal);
+        if (!(g_cheats & D3C_GOD)) enable_god(c);
+        gcall3(c, F_RIFT_ENTER, pl, 0, 0);
+        phase = 4, tries = 0, from = -1, fell_back = 0, boss_done = 0, want_pack = 1;
+        return 1;
+    }
+    case 4: {  // the next level through this level's exit portal (as clicking it)
+        if (cur < 1) {
+            if (++tries < 2) return 1;  // (still loading)
+            LOG("[tour] rift: the hero isn't in a rift level (world %#x)\n", wsno);
+            phase = 0, runs++;
+            return want_pack = 1, 0;
+        }
+        uint64_t df = tour_srv(c, 0x6e8);
+        uint32_t count = df ? LD32(df + DF_COUNT) : 0;
+        uint32_t to = cur < 10 && (!count || (uint32_t)cur < count) ? (uint32_t)gcall3(c, F_RIFT_WORLD, cur + 1, 0, 0)
+                                                                     : 0xffffffffu;
+        uint64_t portal = to != 0xffffffffu ? tour_find_portal(c, world, to) : 0;
+        if (cur == from) {  // the portal didn't take the hero on: by world SNO (PlayerWarpToWorld's core), once
+            if (fell_back || to == 0xffffffffu) { LOG("[tour] rift: stuck at level %d\n", cur); phase = 0, runs++; return want_pack = 1, 0; }
+            portal = 0;
+        }
+        if (!portal && (to == 0xffffffffu || !count)) {  // last level (or no level list and no exit portal)
+            if (g_tour_boss && !boss_done) { boss_done = 1; tour_boss(c, acd); return 1; }
+            LOG("[tour] rift run %d: done at level %d (%u levels set up, next world %#x)\n", runs + 1, cur, count, to);
+            phase = 0, runs++;
+            return want_pack = 1, 0;  // (the waypoint stop now takes the hero out)
+        }
+        ++*stops;
+        if (portal) {
+            LOG("[tour] stop %d: rift run %d: level %d -> %d through portal ACD %#x\n", *stops, runs + 1, cur, cur + 1,
+                LD32(portal));
+            gcall3(c, F_USE_PORTAL, portal, pacd, 0);
+        } else {
+            LOG("[tour] stop %d: rift run %d: level %d -> %d by world SNO %#x (%s)\n", *stops, runs + 1, cur, cur + 1, to,
+                cur == from ? "the portal didn't work" : "no exit portal found");
+            fell_back = 1;
+            c->x[3] = 10, c->x[4] = 0;
+            s_set(c, 0, 0.0f);
+            gcall3(c, F_WARP_WORLD, acd, to, 0xffffffffu);
+        }
+        if (cur != from) fell_back = portal ? 0 : 1;
+        from = cur, want_pack = 1;
+        return 1;
+    }
+    }
+    return 0;
+}
+
+static void tour_step(Cpu *c, uint64_t addr) {
+    extern uint64_t renderer_present_count(void);
+    extern uint64_t SDL_GetTicks(void);
+    static long start = -1;
+    static uint32_t secs = 20;
+    static int any, busy, stops, last = -1, lap, listed, diag_done;
+    static uint64_t next_ms, diag_end;
+    static uint32_t h_addr[24], h_n[24];
+    if (busy) return;  // (the game functions called below enter hooks on this thread too)
+    if (start < 0) {
+        const char *e = getenv("D3_TEST_TOUR");
+        start = e ? atol(e) : 0;
+        const char *p = e ? strchr(e, ':') : NULL;
+        if (p) { secs = (uint32_t)atol(p + 1); p = strchr(p + 1, ':'); }
+        for (; p; p = strchr(p + 1, ':')) {  // options after the seconds, any order: any, packs, rifts, boss
+            if (!strncmp(p + 1, "any", 3)) any = 1;
+            else if (!strncmp(p + 1, "packs", 5)) g_tour_packs = 1;
+            else if (!strncmp(p + 1, "rifts", 5)) g_tour_rifts = g_tour_packs = 1;
+            else if (!strncmp(p + 1, "boss", 4)) g_tour_boss = 1;
+        }
+        if (secs < 3) secs = 3;
+        if (start) LOG("[tour] on: from frame %ld, a step every %u s%s%s%s%s\n", start, secs, any ? " (any hook)" : "",
+                       g_tour_packs ? ", monster packs" : "", g_tour_rifts ? ", Nephalem Rifts" : "",
+                       g_tour_boss ? ", Rift Guardian" : "");
+    }
+    if (!start || (long)renderer_present_count() < start) return;
+    if (addr == MAIN + F_INITWORLD || addr == MAIN + F_GAME_ERROR) return;  // (not inside a world's setup / the error report)
+    uint64_t now = SDL_GetTicks();
+    if (!diag_done) {  // which hooked functions run on the server thread, and how often (is the tour fed often enough?)
+        if (!diag_end) diag_end = now + 10000;
+        if (now < diag_end) {
+            uint32_t a = (uint32_t)(addr - MAIN);
+            int i = 0;
+            while (i < 24 && h_addr[i] && h_addr[i] != a) i++;
+            if (i < 24) h_addr[i] = a, h_n[i]++;
+        } else {
+            char buf[512];
+            int len = 0;
+            for (int i = 0; i < 24 && h_addr[i] && len < (int)sizeof buf - 40; i++)
+                len += snprintf(buf + len, sizeof buf - len, " %#x x%u", h_addr[i], h_n[i]);
+            LOG("[tour] server-thread hooks in the first 10 s:%s\n", len ? buf : " none");
+            diag_done = 1;
+        }
+    }
+    if (!next_ms) next_ms = now + 2000;
+    if (now < next_ms) return;
+    int late = now > next_ms + 2000ull * secs;
+    // (main+0x961510: the server handles the client's messages - where the game itself warps a player to the waypoint
+    // the map asked for - every frame; from a system call instead the world wasn't always set up: a crash)
+    if (addr != MAIN + F_WAIT && addr != MAIN + F_SRV_MESSAGES && !any && !late) return;
+    // (spawns not inside a script's Wait: 0x936170 would give the monsters to that script)
+    if ((g_tour_packs || g_tour_rifts) && addr == MAIN + F_WAIT && !late) return;
+    busy = 1;
+    static Cpu saved;  // (the hooked function this runs at the entry of gets its own registers back)
+    saved = *c;
+    next_ms = now + 1000ull * secs;
+    uint64_t t = gcall3(c, F_WP_TABLE, 0, 0, 0);
+    uint64_t rows = t ? LD64(t) : 0;
+    uint32_t n = t ? (uint32_t)LD64(t + 8) : 0;
+    int ow = (int)(gcall3(c, F_OPEN_WORLD, 0, 0, 0) & 1);
+    uint64_t pl = gcall3(c, F_PLFIRST, 0, 0, 0);
+    uint32_t acd = pl ? LD32(pl + 4) : 0xffffffffu;
+    if (!rows || !n || n > 512) {
+        LOG("[tour] no waypoint list (%#llx, %u)\n", (unsigned long long)t, n);
+    } else if (acd == 0xffffffffu || !gcall3(c, F_ACDGET, acd, 0, 0)) {
+        next_ms = now + 1000;  // (no hero in the game yet: again in 1 s)
+    } else {
+        if (!listed) {
+            listed = 1;
+            LOG("[tour] %u waypoints (%s):\n", n, ow ? "Adventure Mode" : "story mode");
+            for (uint32_t i = 0; i < n; i++) {
+                uint64_t r = rows + (uint64_t)i * WP_ROW;
+                LOG("[tour]   %u: act %d flags %#x world %#x level area %#x\n", i, (int32_t)LD32(r), LD8(r + 4),
+                    LD32(r + 8), LD32(r + 0xc));
+            }
+        }
+        if ((g_tour_packs || g_tour_rifts) && tour_extra(c, pl, acd, rows, n, ow, &stops)) goto done;
+        int w = -1;
+        for (uint32_t k = 1; k <= n && w < 0; k++) {
+            uint32_t i = (uint32_t)(last + (int)k) % n;
+            uint64_t r = rows + (uint64_t)i * WP_ROW;
+            if (LD32(r + 8) == 0xffffffffu) continue;  // (no world)
+            if (ow ? !(LD8(r + 4) & 2) : !(LD8(r + 4) & 1)) continue;  // (not offered in this mode)
+            if (!ow && !(gcall3(c, F_WP_ACTIVE, gcall3(c, F_GAMEGLOBALS, 0, 0, 0), i, 0) & 1)) continue;
+            w = (int)i;
+        }
+        if (w < 0) {
+            LOG("[tour] no usable waypoint\n");
+        } else {
+            if (w <= last) lap++;
+            last = w;
+            uint64_t r = rows + (uint64_t)w * WP_ROW;
+            int32_t act = (int32_t)LD32(r);
+            stops++;
+            LOG("[tour] stop %d: waypoint %d (act %d, world %#x, level area %#x; lap %d, via %#llx%s)\n", stops, w,
+                act >= 0 && act <= 400 ? act / 100 + 1 : act, LD32(r + 8), LD32(r + 0xc), lap + 1,
+                (unsigned long long)(addr - MAIN), late && addr != MAIN + F_WAIT && addr != MAIN + F_SRV_MESSAGES ? ", late" : "");
+            if (!(g_cheats & D3C_GOD)) enable_god(c);
+            uint32_t ok = (uint32_t)gcall3(c, F_WARP_WP, acd, 0xffffffffu, (uint32_t)w) & 1;
+            if (!ok) LOG("[tour] stop %d: the game refused waypoint %d\n", stops, w);
+        }
+    }
+done:
+    *c = saved;
+    busy = 0;
 }
 
 // The game's mapped memory in the log: a line each time it passes another 256 MB (a slow climb over a session shows a
@@ -980,6 +1532,48 @@ static void d3_mem_watch(void) {
                 for (int i = 0; i < 40 && o < (int)sizeof b - 20; i++) o += snprintf(b + o, sizeof b - o, " %llx", (unsigned long long)LD64(h + 8 * i));
                 LOG("[heap] %llu s default %llx (vt %llx):%s\n", (unsigned long long)(now / 1000), (unsigned long long)h,
                     (unsigned long long)LD64(h), b);
+                // (GitHub #29/#30: the asset arena - the heap object main+0x10c6080 that the asset caches pass to the
+                // allocator; its allocate main+0x6c13e0 works on *main+0x11572d0 through main+0x6c0bc0)
+                {   // (GitHub #29) the page arena's budget / asked / mapped / blocks and the alias region's free space
+                    extern uint64_t kernel_alias_free(uint64_t *largest);
+                    uint64_t pa = M64(0x1a50660), big = 0, fr = kernel_alias_free(&big);
+                    if (pa)
+                        LOG("[heap] %llu s page arena: budget %llu MB, asked %llu MB, mapped %llu MB in %u blocks; alias free "
+                            "%llu MB, largest gap %llu MB\n", (unsigned long long)(now / 1000),
+                            (unsigned long long)(LD64(pa + 0x18) >> 20), (unsigned long long)(LD64(pa + 0x20) >> 20),
+                            (unsigned long long)(LD64(pa + 0x28) >> 20), (unsigned)LD32(pa + 8),
+                            (unsigned long long)(fr >> 20), (unsigned long long)(big >> 20));
+                }
+                uint64_t ar = M64(0x11572d0);
+                if (((ar >= 0x7100000000ull && ar < 0x7300000000ull) || (ar >= MAIN && ar < MAIN + 0x2000000)) && !(ar & 7)) {
+                    o = 0;
+                    for (int i = 0; i < 40 && o < (int)sizeof b - 20; i++) o += snprintf(b + o, sizeof b - o, " %llx", (unsigned long long)LD64(ar + 8 * i));
+                    LOG("[heap] %llu s asset arena %llx:%s\n", (unsigned long long)(now / 1000), (unsigned long long)ar, b);
+                    for (int i = 0; i < 4; i++) {  // (its first four words: the allocator objects main+0x6c0bc0 is given)
+                        uint64_t hh = LD64(ar + 8 * i);
+                        if (hh < 0x7100000000ull || hh >= 0x7300000000ull || (hh & 7)) continue;
+                        char w[700];
+                        int q = 0;
+                        for (int j = 0; j < 24 && q < (int)sizeof w - 20; j++) q += snprintf(w + q, sizeof w - q, " %llx", (unsigned long long)LD64(hh + 8 * j));
+                        LOG("[heap]   arena[%d] %llx:%s\n", i, (unsigned long long)hh, w);
+                    }
+                } else LOG("[heap] %llu s asset arena pointer %llx\n", (unsigned long long)(now / 1000), (unsigned long long)ar);
+                // (GitHub #29/#30: the out-of-memory requests come through main+0x6c5bd0, which passes the heap at
+                // *main+0x114b8e8 to its pool object's allocate - log that heap as raw words too)
+                uint64_t ph = M64(0x114b8e8);
+                if (ph >= MAIN && ph < 0x7300000000ull && !(ph & 7)) {
+                    uint64_t hp = LD64(ph);
+                    o = 0;
+                    for (int i = 0; i < 24 && o < (int)sizeof b - 20; i++) o += snprintf(b + o, sizeof b - o, " %llx", (unsigned long long)LD64(ph + 8 * i));
+                    LOG("[heap] %llu s pool heap ptr %llx -> %llx:%s\n", (unsigned long long)(now / 1000),
+                        (unsigned long long)ph, (unsigned long long)hp, b);
+                    if (hp >= 0x7100000000ull && hp < 0x7300000000ull && !(hp & 7)) {
+                        o = 0;
+                        for (int i = 0; i < 24 && o < (int)sizeof b - 20; i++) o += snprintf(b + o, sizeof b - o, " %llx", (unsigned long long)LD64(hp + 8 * i));
+                        LOG("[heap] %llu s pool heap %llx (vt %llx):%s\n", (unsigned long long)(now / 1000),
+                            (unsigned long long)hp, (unsigned long long)LD64(hp), b);
+                    }
+                }
             }
         }
     }

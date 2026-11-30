@@ -16,8 +16,9 @@ enum {
     D3C_LEGCHANCE = 1u << 14, D3C_ANYGEM = 1u << 15, D3C_AUTOPICKUP = 1u << 16, D3C_GOD = 1u << 17,
     D3C_DBGFLAGS = 1u << 18, D3C_EQUIPANY = 1u << 19, D3C_CHALLENGE = 1u << 20, D3C_RIFTCLOSE = 1u << 21,
     D3C_COSMETICS = 1u << 22, D3C_CRFARM = 1u << 23, D3C_KEEPSEASON = 1u << 24, D3C_AMIIBO = 1u << 25,
+    D3C_NOWEAR = 1u << 26, D3C_ALTAR = 1u << 27,
 };
-#define D3_CHEAT_COUNT 26
+#define D3_CHEAT_COUNT 28
 // d3_loot: legendary drops
 enum { D3L_NORMAL, D3L_ANCIENT, D3L_PRIMAL, D3L_NO_PRIMAL, D3L_NO_ANCIENT, D3L_COUNT };
 
