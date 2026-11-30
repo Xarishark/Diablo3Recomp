@@ -2,6 +2,13 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.9 (2026-11-30)
+- Mods: **Free Kanai's Cube** now also works when you have none of the materials. Before, it only kept them from being
+  taken, so with too few of them the cube still said "Missing core ingredients". Item ingredients (the legendary to
+  reforge, the items for the portal recipes) are still needed and work as before. (#31)
+- **After updating, the first start builds the game code again, once.**
+- Also has everything in v1.3.8 below.
+
 ## v1.3.8 (2026-11-30)
 - Fixed: the game could stop with "Out of Memory" ("Unable to allocate ... bytes") when entering a rift, taking a
   bounty or loading a new area, after a while of play. Memory itself wasn't short: the game places each piece of game

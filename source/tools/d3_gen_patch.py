@@ -25,6 +25,7 @@ MOD_ENTRIES = [
     0x4f9820,  # "is this item picked up by walking over it" (auto pickup: every item, GitHub #15)
     0x181060,  # the Game Settings difficulty lock (Torment VII+ "locked until level 70"; all difficulties, GitHub #15)
     0x8875d0,  # Kanai's Cube material use (free cube)
+    0x881580,  # the server's CMSG_TRY_TRANSMUTE (Kanai's Cube): what the cube sent, logged (free cube, GitHub #31)
     0x0c8000,  # CPlayerGetMoveSpeedForStickInput (movement speed)
     0x6cc700,  # PowerGetFormulaValueAtLevel (attack speed)
     0x489280,  # ACDInventoryItemAllowedInSlot (equip in any slot)
@@ -64,6 +65,10 @@ MOD_VARIANTS = {
     0x236d24: (0x52801689, [0x52800009]),
     0x236d28: (0x321d0fea, [0x5280000a]),
     0x236d30: (0x321c0fe8, [0x52800008]),
+    0x8819d4: (0xf9005be0, [0xf9005bfa]),   # cube: the transmute's "amount you own" of each material in it -> x26
+                                             #   (= 1 << 32): recipes work without the materials (GitHub #31)
+    0x235840: (0xb9004513, [0xb900451f]),   #   the cube window: "you have fewer of this material than the recipe needs" ->
+                                             #   not set (it said "Missing core ingredients"; item ingredients stay checked)
     0x6a265c: (0xbc685928, [0x1e2e1008]),   # gem100: legendary gem upgrade chance -> 1.0
     0x349ba8: (0xbd406662, [0x1e2e1002]),   # gemfast: gem upgrade progress step -> 1.0
     0x7dfa58: (0x2a0003f6, [(1, 'c->x[22] = (uint32_t)c->x[0]; c->x[0] = 150; '

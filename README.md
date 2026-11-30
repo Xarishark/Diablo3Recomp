@@ -8,7 +8,12 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.8 (2026-11-30)
+## What's new in v1.3.9 (2026-11-30)
+- Mods: Free Kanai's Cube now also works when you have none of the materials. (#31)
+- The first start after updating builds the game code again, once.
+- (v1.3.8) Everything below.
+
+### v1.3.8 (2026-11-30)
 - Fixed: "Out of Memory" stops when entering rifts, taking bounties or loading areas after a while of play. (#28, #29, #30)
 - Fixed: Guaranteed Legendaries no longer makes every drop legendary; Legendary Drops options fixed; buffs without
   artwork no longer fill the buff bar with empty boxes. (#31)

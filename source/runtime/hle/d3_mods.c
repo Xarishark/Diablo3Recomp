@@ -87,7 +87,7 @@ uint32_t d3_season_theme(int season) {
 // ---- cheats: the Mods tab's rows (bit i of d3_cheats), d3hack's [rare_cheats] / [challenge_rifts]
 static const struct { const char *label, *desc; } k_cheats[D3_CHEAT_COUNT] = {
     {"All Difficulties", "Every difficulty unlocked."},
-    {"Free Kanai's Cube", "Kanai's Cube recipes take no materials."},
+    {"Free Kanai's Cube", "Kanai's Cube recipes take no materials and work even without them."},
     {"Instant Town Portal", "Town Portal and the Book of Cain without the wait."},
     {"No Cooldowns", "Skills are ready again at once."},
     {"Instant Crafting", "Identify, craft, enchant and Kanai's Cube recipes finish at once."},
@@ -138,6 +138,7 @@ static const struct { uint32_t off, word, cheat; } k_sites[] = {
     {0x20636c, 0xd503201f, D3C_CRAFT}, {0x40fa20, 0x11001508, D3C_CRAFT}, {0x1dcfa4, 0x11000508, D3C_CRAFT},
     {0x236d20, 0x52800008, D3C_CRAFT}, {0x236d24, 0x52800009, D3C_CRAFT}, {0x236d28, 0x5280000a, D3C_CRAFT},
     {0x236d30, 0x52800008, D3C_CRAFT},
+    {0x8819d4, 0xf9005bfa, D3C_CUBE}, {0x235840, 0xb900451f, D3C_CUBE},
     {0x6a265c, 0x1e2e1008, D3C_GEM100}, {0x349ba8, 0x1e2e1002, D3C_GEMFAST}, {0x7dfa58, 1, D3C_GEM150},
     {0x47ad7c, 0xd503201f, D3C_RESOURCE}, {0x844ce4, 0x52807ce3, D3C_ORBS}, {0x4fbae4, 0x14000017, D3C_LEGENDARY},
     {0x97f65c, 0x528f78e9, D3C_EASYKILL}, {0x97f660, 0x72abb289, D3C_EASYKILL}, {0x0bb550, 0x52801fe9, D3C_REDDMG},
@@ -481,6 +482,23 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
     case 0x70008875d0ull:  // Kanai's Cube material consumption -> nothing taken
         if (!cheat(D3C_CUBE)) return 0;
         return 1;
+    case 0x7000881580ull: {  // the server's CMSG_TRY_TRANSMUTE (message *, player): the items in the cube (ACD ids at +8, count
+        // +0x2c) and its materials (currency GBIDs at +0x34, count +0x58). For each material it reads the amount you own
+        // (main+0x8819b8) into the list the recipes are matched against (main+0x6a2a20, which also wants nothing left over);
+        // free cube puts 1 << 32 there instead (k_sites 0x8819d4), so a recipe works with none of its materials (GitHub #31).
+        // The cube window checks first (main+0x235840 sets "missing core ingredients", error 0xa1, when a material's
+        // amount owned is below the recipe's): not set with free cube; items (by GBID, main+0x235a20) stay checked
+        if (!getenv("D3_MODS_LOG")) return 0;
+        uint64_t m = c->x[0];
+        uint32_t ni = LD32(m + 0x2c), nc = LD32(m + 0x58);
+        char buf[256];
+        int k = snprintf(buf, sizeof buf, "items %u:", ni);
+        for (uint32_t i = 0; i < ni && i < 9 && k < 200; i++) k += snprintf(buf + k, sizeof buf - k, " %#x", LD32(m + 8 + 4 * i));
+        k += snprintf(buf + k, sizeof buf - k, "; materials %u:", nc);
+        for (uint32_t i = 0; i < nc && i < 9 && k < 240; i++) k += snprintf(buf + k, sizeof buf - k, " %#x", LD32(m + 0x34 + 4 * i));
+        LOG("[d3mods] cube transmute: %s%s\n", buf, cheat(D3C_CUBE) ? " (free cube)" : "");
+        return 0;
+    }
     case 0x70004b8530ull: {  // Dark Alchemy (the Altar of Rites): "can this node be unlocked" (ACD *, node 0..29, item to
         // sacrifice or NULL) -> -1 yes, 0x58 a cost not met, 0x34 an item needed. The altar's window sends the unlock
         // (message 0x24f, main+0x17a460) only on -1, so every node answers yes; which nodes are open next
@@ -1155,7 +1173,7 @@ enum { GOT_GAME_TLS = 0x114a8d0,  // GOT: the game context's TLS slot object (th
        ACD_WORLD = 0xa0, ACD_GIZMO = 0x148, ACTOR_ACD = 0x10, ACTOR_SNO = 0x14,
        RS_FLAGS = 0x8, RS_TIER = 0x14, RS_OBELISK = 0x18, RS_PORTAL = 0x1c,         // rift state: ctx +0x58 -> +0x738
        DF_COUNT = 0x58c, DF_WORLD0 = 0x1cc, DF_NAME0 = 0x1dc, DF_FINDER0 = 0x21c, DF_STRIDE = 0x60 };  // +0x6e8
-static int g_tour_rifts, g_tour_packs, g_tour_boss;
+static int g_tour_rifts, g_tour_packs, g_tour_boss, g_tour_cube;
 static uint64_t tour_srv(Cpu *c, uint32_t off) {  // the server game's +off (0x738 rift state, 0x6e8 dungeon finder)
     uint64_t ctx = gcall3(c, F_TLS_GET, LD64(M64(GOT_GAME_TLS)), 0, 0);
     uint64_t g = ctx ? LD64(ctx + 0x58) : 0;
@@ -1254,6 +1272,65 @@ static void tour_rift_levels(Cpu *c) {  // what the rift scripts set up (Dungeon
         LOG("[tour]   level %u: world %#x, \"%.63s\", finder %#x\n", i + 1, LD32(r + DF_WORLD0),
             (const char *)(uintptr_t)(r + DF_NAME0), LD32(r + DF_FINDER0));
     }
+}
+// D3_TEST_TOUR option ":cube" (free cube test, GitHub #31): the first step warps to the Act III town, the next ones find
+// Kanai's Cube there (actor KanaiCube_Stand), set the hero's materials (currency types 3-12) to 0 and put the hero at
+// the cube (ActorWarpToActor's main+0x92b710(ACD id, ACD id)): A next to it opens its window; keys do the rest.
+enum { F_WARP_TO_ACTOR = 0x92b710, F_CURRENCY_GET = 0x502430 };
+static void tour_cube(Cpu *c, uint32_t acd, uint64_t rows, uint32_t n, int ow) {
+    static int phase, tries;
+    uint64_t pacd = gcall3(c, F_ACDGET, acd, 0, 0);
+    if (!pacd || phase > 1) return;
+    uint32_t world = LD32(pacd + ACD_WORLD);
+    if (phase == 0) {
+        for (uint32_t i = 0; i < n; i++)
+            if ((int32_t)LD32(rows + (uint64_t)i * WP_ROW) == 200 && tour_row_ok(c, rows, i, ow)) {
+                LOG("[tour] cube: to the Act III town (waypoint %u)\n", i);
+                gcall3(c, F_WARP_WP, acd, 0xffffffffu, i);
+                break;
+            }
+        phase = 1;
+        return;
+    }
+    static uint64_t it[2];
+    static const char *const names[] = {"Kanais_Cube", "KanaiCube_Stand", "P3_ZoltunKulle_Cube"};
+    uint64_t cube = 0;
+    for (int ni = 0; ni < 3 && !cube; ni++) {
+        uint32_t sno = (uint32_t)gcall3(c, F_SNO_BY_NAME, 1, (uint64_t)(uintptr_t)names[ni], 0);
+        it[0] = 0xffff, it[1] = 0;
+        for (int k = 0; k < 0x10000 && sno != 0xffffffffu; k++) {
+            uint64_t a = gcall3(c, F_ACTOR_NEXT, (uint64_t)(uintptr_t)it, 0, 0);
+            if (!a) break;
+            uint64_t ad = tour_actor_acd(c, a);
+            if (!ad || LD32(ad + ACD_WORLD) != world || LD32(a + ACTOR_SNO) != sno) continue;
+            LOG("[tour] cube: %s (SNO %#x): ACD %#x, gizmo type %#x (main+0x4d2db0: %#x)\n", names[ni], sno, LD32(ad),
+                LD32(ad + ACD_GIZMO), (uint32_t)gcall3(c, 0x4d2db0, ad, 0, 0));
+            cube = ad;
+            break;
+        }
+    }
+    if (!cube) {
+        if (++tries < 4) return;
+        LOG("[tour] cube: no Kanai's Cube in world %#x\n", (uint32_t)gcall3(c, F_WORLD_SNO, world, 0, 0));
+        phase = 2;
+        return;
+    }
+    char buf[400];
+    int len = 0;
+    for (uint32_t t = 3; t <= 12; t++) {  // (the crafting materials, Death's Breath, Forgotten Souls, act materials)
+        int64_t have = (int64_t)gcall3(c, F_CURRENCY_GET, pacd, t, 0);
+        if (have <= 0) continue;
+        c->x[3] = 12, c->x[4] = 1;
+        gcall3(c, F_CURRENCY, pacd, (uint64_t)(-have), t);
+        if (len < (int)sizeof buf - 40)
+            len += snprintf(buf + len, sizeof buf - len, " %u:%lld->%lld", t, (long long)have,
+                            (long long)(int64_t)gcall3(c, F_CURRENCY_GET, pacd, t, 0));
+    }
+    LOG("[tour] cube: materials set to 0:%s\n", len ? buf : " (none)");
+    // (the cube stand isn't a gizmo: the Switch's cube window opens on the client when A is pressed next to it)
+    LOG("[tour] cube: the hero is put at Kanai's Cube (ACD %#x; ActorWarpToActor's main+0x92b710): press A\n", LD32(cube));
+    gcall3(c, F_WARP_TO_ACTOR, acd, LD32(cube), 0);
+    phase = 2;
 }
 // One period of the packs / rifts tour. 1 = it did this period's step, 0 = the normal waypoint stop happens now.
 static int tour_extra(Cpu *c, uint64_t pl, uint32_t acd, uint64_t rows, uint32_t n, int ow, int *stops) {
@@ -1404,6 +1481,7 @@ static void tour_step(Cpu *c, uint64_t addr) {
             else if (!strncmp(p + 1, "packs", 5)) g_tour_packs = 1;
             else if (!strncmp(p + 1, "rifts", 5)) g_tour_rifts = g_tour_packs = 1;
             else if (!strncmp(p + 1, "boss", 4)) g_tour_boss = 1;
+            else if (!strncmp(p + 1, "cube", 4)) g_tour_cube = 1;
         }
         if (secs < 3) secs = 3;
         if (start) LOG("[tour] on: from frame %ld, a step every %u s%s%s%s%s\n", start, secs, any ? " (any hook)" : "",
@@ -1461,6 +1539,7 @@ static void tour_step(Cpu *c, uint64_t addr) {
                     LD32(r + 8), LD32(r + 0xc));
             }
         }
+        if (g_tour_cube) { tour_cube(c, acd, rows, n, ow); goto done; }
         if ((g_tour_packs || g_tour_rifts) && tour_extra(c, pl, acd, rows, n, ow, &stops)) goto done;
         int w = -1;
         for (uint32_t k = 1; k <= n && w < 0; k++) {
