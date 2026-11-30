@@ -8,7 +8,12 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.9 (2026-11-30)
+## What's new in v1.3.10 (2026-11-30)
+- Controller: L1 / R1 no longer seem swapped after opening a window with a shoulder button held. (#33)
+- No game code rebuild this time.
+- (v1.3.9) Everything below.
+
+### v1.3.9 (2026-11-30)
 - Mods: Free Kanai's Cube now also works when you have none of the materials. (#31)
 - The first start after updating builds the game code again, once.
 - (v1.3.8) Everything below.

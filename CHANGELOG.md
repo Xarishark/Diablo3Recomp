@@ -2,6 +2,14 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.10 (2026-11-30)
+- Controller: L1 / R1 no longer switch to the wrong layout when a window opens. If a shoulder button was still held
+  as a vendor, the inventory or another window opened (for example right after a Teleport on R1), the next stick
+  movement turned it into "next tab", so the tab moved right by itself and the shoulders seemed swapped. Each
+  shoulder button now keeps the layout it was pressed in until you let go of it. (#33)
+- No game code rebuild this time: the update starts right away.
+- Also has everything in v1.3.9 below.
+
 ## v1.3.9 (2026-11-30)
 - Mods: **Free Kanai's Cube** now also works when you have none of the materials. Before, it only kept them from being
   taken, so with too few of them the cube still said "Missing core ingredients". Item ingredients (the legendary to

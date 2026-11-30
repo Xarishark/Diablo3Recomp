@@ -239,6 +239,13 @@ int d3_menu_open(void) {  // (also the prompt atlas's labels: nvn/texpatch.c, vu
         uint64_t w = d3_world_seen_ns();
         m = !w || SDL_GetTicksNS() - w > 1000000000ull ? 3 : flag ? 4 : 0;
     }
+    static int words_on = -1, last_flag = -1;
+    if (words_on < 0) words_on = getenv("D3_LOG_MENU_WORDS") != NULL;
+    if (words_on && (word != last_word || flag != last_flag)) {  // (GitHub #33: every change of the two signals)
+        extern uint64_t renderer_present_count(void);
+        LOG("[input] menu signals at frame %llu: word %#x, flag %d\n", (unsigned long long)renderer_present_count(), word, flag);
+    }
+    last_flag = flag;
     if (log_on && (m != last || (m == 2 && word != last_word))) {
         static const char *const why[] = {"play", "menus (the game's menu flag)", "menus (world dimmed)", "menus (no world)",
                                           "play (the game's menu flag without a window: ignored)"};
@@ -257,13 +264,39 @@ int d3_pad_view_is_minus(SDL_Gamepad *g) {
 static uint64_t d3_view_minus(SDL_Gamepad *g, uint32_t host) {
     return d3_pad_view_is_minus(g) && (host >> SDL_GAMEPAD_BUTTON_BACK & 1) ? 1ull << BIND_MINUS : 0;
 }
-static uint64_t d3_menu_shoulders(uint64_t b, uint32_t host) {
-    if (!d3_menu_open()) return b;
-    b &= ~((1ull << BIND_L) | (1ull << BIND_R) | (1ull << BIND_ZL) | (1ull << BIND_ZR));
-    if (host >> SDL_GAMEPAD_BUTTON_LEFT_SHOULDER & 1) b |= 1ull << BIND_L;
-    if (host >> SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER & 1) b |= 1ull << BIND_R;
-    if (host >> PADB_LTRIGGER & 1) b |= 1ull << BIND_ZL;
-    if (host >> PADB_RTRIGGER & 1) b |= 1ull << BIND_ZR;
+// (GitHub #33) A shoulder keeps the layout it was pressed in until it is let go. The layout used to be worked out again
+// at every controller event: R1 (a skill such as Teleport) still held when a window opened became the menus' R at the
+// next event - a slight stick move was enough - and the tab moved right by itself; a press and its release could also
+// land in different layouts. sh_latch[controller][L1, R1, L2, R2]: 0 = up, 1 = held in play, 2 = held in a menu.
+static const int k_sh_host[4] = {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PADB_LTRIGGER,
+                                 PADB_RTRIGGER};
+static const int k_sh_menu[4] = {BIND_L, BIND_R, BIND_ZL, BIND_ZR};
+static _Atomic uint8_t sh_latch[4][4];
+static int sh_index(int host) {
+    for (int k = 0; k < 4; k++)
+        if (k_sh_host[k] == host) return k;
+    return -1;
+}
+static uint64_t sh_play_bits(int host) {  // the game buttons bound to a host button in play
+    uint64_t b = 0;
+    for (int i = 0; i < BIND_PAD_COUNT; i++)
+        if (g_bind_pad[i] == host) b |= 1ull << i;
+    return b;
+}
+static int sh_menu_layout(int slot, int k, int menu_now) {  // (held now) the layout this shoulder was pressed in
+    uint8_t z = 0;
+    atomic_compare_exchange_strong(&sh_latch[slot][k], &z, (uint8_t)(menu_now ? 2 : 1));
+    return sh_latch[slot][k] == 2;
+}
+static uint64_t d3_menu_shoulders(int slot, uint64_t b, uint32_t host) {
+    const uint64_t four = (1ull << BIND_L) | (1ull << BIND_R) | (1ull << BIND_ZL) | (1ull << BIND_ZR);
+    int menu = d3_menu_open();
+    if (menu) b &= ~four;  // (in the menus these four come from the shoulders by position only)
+    for (int k = 0; k < 4; k++) {
+        if (!(host >> k_sh_host[k] & 1)) { sh_latch[slot][k] = 0; continue; }
+        if (sh_menu_layout(slot, k, menu)) b = (b & ~(sh_play_bits(k_sh_host[k]) & four)) | 1ull << k_sh_menu[k];
+        else b |= sh_play_bits(k_sh_host[k]);  // (held since before the window opened: its in-play button until let go)
+    }
     return b;
 }
 
@@ -279,7 +312,7 @@ static void recompute_pad(void) {
     uint64_t b = 0;
     for (int i = 0; i < BIND_PAD_COUNT; i++)
         if (g_bind_pad[i] >= 0 && g_bind_pad[i] < PADB_HOST_COUNT && (host >> g_bind_pad[i] & 1)) b |= 1ull << i;
-    b = d3_menu_shoulders(b, host) | d3_view_minus(pad, host);
+    b = d3_menu_shoulders(0, b, host) | d3_view_minus(pad, host);
     pad_buttons = b;
     if (!pad || host_test) { pad_lx = test_lx, pad_ly = test_ly, pad_rx = pad_ry = 0; return; }
     pad_lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
@@ -294,14 +327,16 @@ static void recompute_pad(void) {
 // that is released is still given to the game's next polls (fill_state). UI thread: note_press; game thread: the rest.
 static _Atomic uint64_t press_unseen;  // pressed (events), not yet in a state the game polled
 static _Atomic uint64_t tap_buttons;   // released while unseen: the game's next poll gets them
-static uint64_t pad_bits(int host) {   // the game buttons bound to host button `host` (SDL button / PADB_*TRIGGER)
+static uint64_t pad_bits(int host, bool down) {  // the game buttons bound to host button `host` (SDL / PADB_*TRIGGER)
     // (Diablo III's menus: the shoulders by position, as recompute_pad's d3_menu_shoulders. This path used the in-play
-    // layout - L1 = R - so in the inventory L1 also sent "next tab" (right, then back) and L2 moved left; the tester 2026-11-15)
-    if (d3_menu_open()) {
-        if (host == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) return 1ull << BIND_L;
-        if (host == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) return 1ull << BIND_R;
-        if (host == PADB_LTRIGGER) return 1ull << BIND_ZL;
-        if (host == PADB_RTRIGGER) return 1ull << BIND_ZR;
+    // layout - L1 = R - so in the inventory L1 also sent "next tab" (right, then back) and L2 moved left; the tester 2026-11-15.
+    // A release goes in the layout of its press - the same latch as d3_menu_shoulders, GitHub #33)
+    int k = sh_index(host);
+    if (k >= 0) {
+        int menu = d3_menu_open(), z = sh_latch[0][k];
+        if (down) menu = sh_menu_layout(0, k, menu);
+        else if (z) menu = z == 2;
+        if (menu) return 1ull << k_sh_menu[k];
     }
     uint64_t b = 0;
     for (int i = 0; i < BIND_PAD_COUNT; i++)
@@ -560,7 +595,7 @@ static void coop_recompute(int i) {
     uint64_t b = 0;
     for (int k = 0; k < BIND_PAD_COUNT; k++)
         if (g_bind_pad[k] >= 0 && g_bind_pad[k] < PADB_HOST_COUNT && (host >> g_bind_pad[k] & 1)) b |= 1ull << k;
-    coop_buttons[i] = d3_menu_shoulders(b, host) | d3_view_minus(g, host);
+    coop_buttons[i] = d3_menu_shoulders(i, b, host) | d3_view_minus(g, host);
     coop_lx[i] = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX);
     coop_ly[i] = -SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY);
     coop_rx[i] = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX);
@@ -644,7 +679,7 @@ void input_handle_event(const SDL_Event *e) {
         if (pad && e->gbutton.which != TEST_DEVICE && e->gbutton.which != SDL_GetGamepadID(pad)) break;  // (another pad)
         if (e->gbutton.down) note_pad_used();
         if (!host_test || e->gbutton.which == TEST_DEVICE) {  // (the press as the event has it, before reading the pad)
-            uint64_t b = pad_bits(e->gbutton.button);
+            uint64_t b = pad_bits(e->gbutton.button, e->gbutton.down);
             note_press(e->gbutton.down ? b : 0, e->gbutton.down ? 0 : b);
         }
         recompute_pad();
@@ -660,7 +695,7 @@ void input_handle_event(const SDL_Event *e) {
             int t = e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
             bool on = e->gaxis.value > 16000;
             if (on != trig[t]) {
-                uint64_t b = pad_bits(PADB_LTRIGGER + t);
+                uint64_t b = pad_bits(PADB_LTRIGGER + t, on);
                 note_press(on ? b : 0, on ? 0 : b);
                 trig[t] = on;
             }
