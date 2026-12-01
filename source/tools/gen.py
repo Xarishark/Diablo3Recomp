@@ -50,6 +50,11 @@ class Module:
         self.cache = {}
         self.stats = Counter()
         self.mu = None
+        self.static_tables = True  # (jump tables read from the image when the emulation fails: _jump_table_static)
+        # functions whose generated text a d3_gen_patch change anchors on as it was with the fallback (main+0x361870: the
+        # main menu button handler, P7 - its anchor uses a label only the all-instruction fallback made)
+        self.no_static_tables = {0x361870}
+        self.unconfirmed = set()  # br sites whose table only the emulation resolved
 
     def in_text(self, a):
         return self.lo <= a < self.hi and a % 4 == 0
@@ -100,7 +105,139 @@ class Module:
         r = self._jump_table_fallthrough(br_pc, entry, end)
         if r is None:
             r = self._jump_table_taken(br_pc, entry, end)
+        # The table read from the image wins: the emulation can miss an index recomputed after the bound check (sdk
+        # main+0x451654: ubfx x8, x28 again -> every index gave the same single target, 1 case of 5). A table only the
+        # emulation resolved is unconfirmed: its function keeps the all-instruction fallback (emit_function).
+        st = self._jump_table_static(br_pc, entry, end) if self.static_tables else None
+        if st is not None:
+            self.stats['jumptables_static' if r is None else
+                       'jumptables_confirmed' if r == st else 'jumptables_emulation_wrong'] += 1
+            return st
+        if r is not None:
+            self.unconfirmed.add(br_pc)
+            self.stats['jumptables_unconfirmed'] += 1
         return r
+
+    def _jump_table_static(self, br_pc, entry, end):
+        """The common table shape read straight from the image, for tables the emulation trips over (stores to the
+        stack, a loop around the lookup, a long window): `cmp wI, #N; b.hi/b.hs ...; [mov copies of wI];
+        adrp xB / add xB, xB, #lo; ldrsw xL, [xB, xI, lsl #2]; add xT, xL, xB; br xT` (work/install_speed)."""
+        if entry - self.base in self.no_static_tables:
+            return None
+        rt = bits(self.word(br_pc), 5, 5)
+        add_at = ldr_at = None
+        a = br_pc - 4
+        while a >= entry and br_pc - a <= 4 * 16:  # add xT, xL, xB (64-bit, no shift)
+            w = self.word(a)
+            if self.lift(a).kind not in ('op', 'asm'):
+                return None
+            if (w & 31) == rt:
+                if (w & 0xFF20FC00) != 0x8B000000:
+                    return None
+                add_at = a
+                break
+            a -= 4
+        if add_at is None:
+            return None
+        w = self.word(add_at)
+        pair = (bits(w, 5, 5), bits(w, 16, 5))
+        a = add_at - 4
+        lr = br = ir = None
+        while a >= entry and add_at - a <= 4 * 16:  # ldrsw xL, [xB, xI, lsl #2] (LSL / UXTW / SXTW, scaled)
+            w = self.word(a)
+            if self.lift(a).kind not in ('op', 'asm'):
+                return None
+            if (w & 31) in pair:
+                if (w & 0xFFE00C00) != 0xB8A00800 or not bits(w, 12, 1) or bits(w, 13, 3) not in (2, 3, 6):
+                    return None
+                lr, br, ir = w & 31, bits(w, 5, 5), bits(w, 16, 5)
+                if br == lr or {lr, br} != set(pair):
+                    return None
+                ldr_at = a
+                break
+            a -= 4
+        if ldr_at is None:
+            return None
+        base = None
+        a = ldr_at - 4
+        while a >= entry and ldr_at - a <= 4 * 64:  # the base: the closest write of xB is add #lo after adrp
+            w = self.word(a)
+            if (w & 31) == br and self.lift(a).kind in ('op', 'asm'):
+                if (w & 0xFF800000) != 0x91000000 or bits(w, 5, 5) != br:
+                    return None
+                lo = bits(w, 10, 12) << (12 if bits(w, 22, 1) else 0)
+                a2 = a - 4
+                while a2 >= entry and a - a2 <= 4 * 16:
+                    w2 = self.word(a2)
+                    if (w2 & 31) == br:
+                        if (w2 & 0x9F000000) != 0x90000000:
+                            return None
+                        imm = (bits(w2, 29, 2) | bits(w2, 5, 19) << 2)
+                        imm = imm - (1 << 21) if imm & (1 << 20) else imm
+                        base = (a2 & ~0xFFF) + (imm << 12) + lo
+                        break
+                    a2 -= 4
+                break
+            if (w & 31) == br:
+                return None
+            a -= 4
+        if base is None:
+            return None
+        guard = cmp = None
+        a = ldr_at - 4
+        while a >= entry and ldr_at - a <= 4 * 16:  # the bound: b.hi / b.hs, its cmp wC, #N just before
+            w = self.word(a)
+            if (w & 0xFF000010) == 0x54000000 and bits(w, 0, 4) in (8, 2):
+                guard = a
+                break
+            if self.lift(a).kind not in ('op', 'asm'):
+                return None
+            a -= 4
+        if guard is None:
+            return None
+        a = guard - 4
+        while a >= entry and guard - a <= 4 * 8:
+            w = self.word(a)
+            if (w & 0x7F80001F) == 0x7100001F and not bits(w, 22, 1):
+                cmp = a
+                break
+            if self.lift(a).kind not in ('op', 'asm'):
+                return None
+            a -= 4
+        if cmp is None:
+            return None
+        for a in range(cmp + 4, guard, 4):  # between them only moves / loads / stores (no ccmp or other flag writer:
+            w = self.word(a)                # main+0x481b74 bounds with cmp w8,#0; ccmp w2,#0x10)
+            if not ((w & 0x7FE0FFE0) == 0x2A0003E0 or (w & 0x0A000000) == 0x08000000 or
+                    (w & 0x7F000000) in (0x11000000, 0x51000000)):
+                return None
+        w = self.word(cmp)
+        cr, limit = bits(w, 5, 5), bits(w, 10, 12)
+        count = limit + 1 if bits(self.word(guard), 0, 4) == 8 else limit
+        if count < 2 or count > 4096:
+            return None
+        regs = set(self._index_regs(cmp, ldr_at, cr))  # the index: wC or a plain copy of it
+        if ir not in regs:
+            return None
+        for a in range(cmp + 4, ldr_at, 4):  # nothing else writes the index between the cmp and the load
+            w = self.word(a)
+            if (w & 31) == ir and not ((w & 0x7FE0FFE0) == 0x2A0003E0 and bits(w, 16, 5) in regs) and \
+                    not ((w & 0x7F800000) in (0x12000000, 0x53000000, 0x13000000) and bits(w, 5, 5) in regs):
+                if (w & 0xFF000010) == 0x54000000 or (w & 0x3B000000) == 0x39000000 and not bits(w, 22, 1):
+                    continue  # (b.cond; str/strb/strh: their low bits are the stored register, not a write)
+                return None
+        off = base - self.base
+        img = self.nso.image
+        if off < 0 or off + 4 * count > len(img):
+            return None
+        targets = set()
+        for i in range(count):
+            e = struct.unpack_from('<i', img, off + 4 * i)[0]
+            t = base + e
+            if not (entry <= t < end) or t % 4:
+                return None
+            targets.add(t)
+        return sorted(targets)
 
     def _index_regs(self, start, at, idx):
         """The index register plus registers holding the same value in start..at: sources it was
@@ -377,9 +514,13 @@ class Module:
             refs.add(t)
             return f'__attribute__((musttail)) return {fname(t)}(c);'
 
-        # Functions with jump tables also get the all-instruction fallback: a table whose emulation
-        # missed some cases then still reaches the right instruction instead of aborting.
-        all_labels = bool(tables)
+        # Functions with a jump the generator couldn't resolve ('all') get the all-instruction fallback: a label on every
+        # instruction and a switch over them. It used to go to every function with a jump table, resolved or not; for
+        # LLVM that made the function one huge loop - main+0x1c9b40 (Character Details' stat list, 3880 labels for one
+        # resolved 5-case table) took ~45 min to compile on a laptop, 2.6 s without it (work/install_speed/proposal.md).
+        # Unconfirmed tables (emulation only, see jump_table) keep it too. A function whose tables were all read from the
+        # image has none: a table's default reports the miss (rt_table_miss) before the dispatcher.
+        all_labels = any(v == 'all' for v in tables.values()) or any(a in self.unconfirmed for a in tables)
         if all_labels:
             labels = set(range(entry, end, 4))
         rando_here = [a for a in range(entry, end, 4) if a - self.base in RANDO_CODE]
@@ -475,7 +616,11 @@ class Module:
                 if jt:
                     cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in jt)
                     out.append(f'    switch ({ins.target}) {{ {cases} default: break; }}')
-                    out.append(f'    c->pc = {ins.target}; goto L_dispatch;')
+                    if all_labels:
+                        out.append(f'    c->pc = {ins.target}; goto L_dispatch;')
+                    else:
+                        out.append(f'    c->pc = {ins.target}; rt_table_miss(c, {hx(a)}); '
+                                   f'__attribute__((musttail)) return rt_dispatch(c);')
                     continue
                 out.append(f'    c->pc = {ins.target}; __attribute__((musttail)) return rt_dispatch(c);')
             elif k == 'ret':
@@ -539,6 +684,10 @@ def main():
     ap.add_argument('--chunk', type=int, default=1500)  # functions per file at most
     ap.add_argument('--chunk-bytes', type=int, default=1500000)  # and about this much C (even compile times)
     ap.add_argument('--big-fn', type=int, default=100000)  # bytes of C from which a function gets its own file
+    # Diablo III: files are cut by guest code bytes instead (C size moves with every patch, so a file boundary - and
+    # everything after it - moved and players recompiled far more than the patched functions; work/install_speed)
+    ap.add_argument('--chunk-guest', type=int, default=96 * 1024)  # about this much guest code per file
+    ap.add_argument('--big-fn-guest', type=int, default=6400)  # guest bytes from which a function gets its own file
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--simd', choices=('asm', 'c'),
                     default='asm' if platform.machine().lower() in ('arm64', 'aarch64') else 'c')
@@ -642,7 +791,10 @@ def main():
     pending = None  # (address, lines, refs) of a big function that starts the next file
     while ci < len(order) or pending:
         body, refs, size, fns = [], set(), 0, []
-        while (pending or ci < len(order)) and len(fns) < args.chunk and size < args.chunk_bytes:
+        gsize = 0
+        by_guest = d3
+        while (pending or ci < len(order)) and len(fns) < args.chunk and (
+                gsize < args.chunk_guest if by_guest else size < args.chunk_bytes):
             if pending:
                 a, lines, r = pending
                 pending = None
@@ -654,14 +806,17 @@ def main():
                 r = getattr(m, '_refs', set())
                 m._refs = set()
             n = sum(len(l) + 1 for l in lines)
-            if n > args.big_fn and fns:  # (a big function gets a file of its own: they compile in parallel)
+            g = entries[a][0] - a
+            big = g > args.big_fn_guest if by_guest else n > args.big_fn
+            if big and fns:  # (a big function gets a file of its own: they compile in parallel)
                 pending = (a, lines, r)
                 break
             body += lines
             size += n
+            gsize += g
             fns.append(a)
             refs |= r
-            if n > args.big_fn:
+            if big:
                 break
         path = os.path.join(args.outdir, f'{args.name}_{nchunks:03d}.c')
         text = ['#include "cpu.h"\n' + ('#include "simd.h"\n' if m.lifter.sc else '')]

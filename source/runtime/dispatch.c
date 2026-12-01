@@ -416,6 +416,16 @@ void rt_udf(Cpu *c, uint64_t pc) {
     FATAL("undefined instruction / trap at %llx\n", pc);
 }
 
+// (tools/gen.py) A jump table the generator resolved went to an address that isn't one of its cases. Functions with
+// resolved tables no longer have the label-on-every-instruction fallback (it made some take ~45 min to compile), so
+// this is logged before the dispatcher (which stops on an address inside a function): never seen in tests.
+void rt_table_miss(Cpu *c, uint64_t br_pc) {
+    static _Atomic int n;
+    if (n++ < 32) fprintf(stderr, "[dispatch] jump table at %llx (main+%llx): target %llx is not one of its cases\n",
+                          (unsigned long long)br_pc, (unsigned long long)(br_pc - 0x7000000000ull),
+                          (unsigned long long)c->pc);
+}
+
 void rt_brk(Cpu *c, uint32_t imm, uint64_t pc) {
     (void)c;
     FATAL("brk #%u at %llx\n", imm, pc);

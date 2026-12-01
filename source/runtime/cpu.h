@@ -37,6 +37,7 @@ int rt_hook(Cpu *c, uint64_t site);
 void rt_svc(Cpu *c, uint32_t imm, uint64_t pc);
 void rt_brk(Cpu *c, uint32_t imm, uint64_t pc) __attribute__((noreturn));
 void rt_udf(Cpu *c, uint64_t pc) __attribute__((noreturn));
+void rt_table_miss(Cpu *c, uint64_t br_pc);  // a resolved jump table's target wasn't one of its cases (logged)
 uint64_t rt_ticks(void);
 
 #if defined(__aarch64__)

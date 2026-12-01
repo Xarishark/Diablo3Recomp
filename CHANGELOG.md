@@ -2,6 +2,16 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.11 (2026-12-01)
+- Game code build: a safety net in the code generator made some big game functions very slow to compile (one alone
+  took about 45 minutes on a test laptop). It now stays only where it's really needed, and the game code is split
+  so that later updates only recompile the parts a new version really changes. This first rebuild still takes
+  about as long as before; the next updates should be much quicker.
+- Mods: **Free Kanai's Cube** now also covers gems: a recipe that needs 3 gems (Augment Ancient Item) works with fewer,
+  and the gems you have aren't used up. (#31)
+- **After updating, the first start builds the game code again, once.**
+- Also has everything in v1.3.10 below.
+
 ## v1.3.10 (2026-11-30)
 - Controller: L1 / R1 no longer switch to the wrong layout when a window opens. If a shoulder button was still held
   as a vendor, the inventory or another window opened (for example right after a Teleport on R1), the next stick

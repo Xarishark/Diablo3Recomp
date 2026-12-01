@@ -69,6 +69,10 @@ MOD_VARIANTS = {
                                              #   (= 1 << 32): recipes work without the materials (GitHub #31)
     0x235840: (0xb9004513, [0xb900451f]),   #   the cube window: "you have fewer of this material than the recipe needs" ->
                                              #   not set (it said "Missing core ingredients"; item ingredients stay checked)
+    0x2350c0: (0x540007cb, [0xd503201f]),   #   the cube window: a stack picked for an ingredient (gems) with fewer than the
+                                             #   recipe needs is taken anyway (it waited for more, GitHub #31)
+    0x6a2b9c: (0xeb08035f, [0xf100075f]),   #   the transmute's recipe match: cmp x26, x8 (amount found vs needed) ->
+                                             #   cmp x26, #1: an ingredient you have at least one of counts as enough
     0x6a265c: (0xbc685928, [0x1e2e1008]),   # gem100: legendary gem upgrade chance -> 1.0
     0x349ba8: (0xbd406662, [0x1e2e1002]),   # gemfast: gem upgrade progress step -> 1.0
     0x7dfa58: (0x2a0003f6, [(1, 'c->x[22] = (uint32_t)c->x[0]; c->x[0] = 150; '
