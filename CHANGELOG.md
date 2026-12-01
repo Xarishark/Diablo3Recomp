@@ -2,6 +2,18 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.12 (2026-12-01)
+- **The game code builds much faster:** about 9 minutes instead of 52 for a first start on a test laptop (i7-14650HX),
+  less on a fast desktop. A few giant game functions took up to 45 minutes each to compile; the code generator now
+  writes them in a shape the compiler handles quickly (same behaviour in the game), and reads more of the game's
+  jump tables directly. Updates only recompile the parts of the game code they change.
+- Keyboard: in the inventory's hero tab and follower tab, the stick keys now step through the equipment wheel slot by
+  slot: Right = next slot clockwise, Left = counterclockwise, Up / Down = the slot across; holding a key keeps
+  stepping. Item lists, other menus and controllers work as before. PC Settings > Controls > "Keyboard steps through
+  equipment wheel" turns it off. (#31)
+- **After updating, the first start builds the game code again, once** (now about 9 minutes on a laptop).
+- Also has everything in v1.3.11 below.
+
 ## v1.3.11 (2026-12-01)
 - Game code build: a safety net in the code generator made some big game functions very slow to compile (one alone
   took about 45 minutes on a test laptop). It now stays only where it's really needed, and the game code is split

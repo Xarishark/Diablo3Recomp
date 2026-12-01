@@ -8,7 +8,13 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.11 (2026-12-01)
+## What's new in v1.3.12 (2026-12-01)
+- The game code builds much faster: about 9 minutes instead of 52 on a test laptop.
+- Keyboard: the stick keys step through the inventory's equipment wheel slot by slot. (#31)
+- The first start after updating builds the game code again, once.
+- (v1.3.11) Everything below.
+
+### v1.3.11 (2026-12-01)
 - Later updates recompile only the parts of the game code they change (this one still rebuilds it once).
 - Mods: Free Kanai's Cube also covers gems (Augment Ancient Item with fewer than 3 gems). (#31)
 - The first start after updating builds the game code again, once.
@@ -108,7 +114,7 @@ Earlier releases: see [CHANGELOG.md](CHANGELOG.md).
 1. Put your base game NSP, your 2.7.7 update NSP, your `prod.keys` and (optionally) your DLC NSPs in the `data` folder,
    next to `Diablo3Recomp.exe`. File names don't matter.
 2. Start `Diablo3Recomp.exe`. The first start unpacks the game and builds its code for your PC, with a progress
-   window (about 15-45 minutes, once). Then the game starts.
+   window (about 5-20 minutes, once). Then the game starts.
 3. After that your NSPs and `prod.keys` are moved to a folder named "Your game files (no longer needed)" next to the
    program, with a note: the game doesn't use them any more, so you can delete that folder or keep it as a backup.
    Your DLC stays installed (`data\dlc`).
@@ -122,7 +128,7 @@ that and replace the rest (GitHub #32):
 2. Download the newest release zip and unzip it to a new folder.
 3. Move your old `data` folder into the new folder (replace its empty `data` folder).
 4. Start `Diablo3Recomp.exe` from the new folder. When a version changes the game code, the first start builds it
-   again once (the same progress window, 15-45 minutes); you don't need your NSPs or `prod.keys` again.
+   again once (the same progress window, about 5-20 minutes); you don't need your NSPs or `prod.keys` again.
 
 Then you can delete the old folder. What changed in each version is in `CHANGELOG.txt` (and the "What's new" list
 at the top of this page).

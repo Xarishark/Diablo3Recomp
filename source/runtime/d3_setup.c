@@ -233,7 +233,7 @@ static void build_progress(double f, const char *step) {
         unsigned s = (unsigned)((now - t0) / 1000);
         if (finishing) out("STEP", "Building the game code: finishing (%u:%02u)", s / 60, s % 60);
         else if (t90) out("STEP", "Building the game code: almost done - the last part is the biggest and takes a few more minutes (%u:%02u)", s / 60, s % 60);
-        else out("STEP", "Building the game code (one time, 10-30 minutes): %s (%u:%02u)", step ? step : "", s / 60, s % 60);
+        else out("STEP", "Building the game code (one time, about 5-20 minutes): %s (%u:%02u)", step ? step : "", s / 60, s % 60);
     }
 }
 
@@ -493,7 +493,7 @@ int d3_setup_main(void) {
             return fail("Unpacking the game stopped before it was done (%d).\n\nCheck the free disk space, then start again. (Details: data\\extracted\\.setup\\hactool.log)", rc);
     }
     // the game code
-    out("STEP", "Building the game code (one time, 10-30 minutes)...");
+    out("STEP", "Building the game code (one time, about 5-20 minutes)...");
     prog(0.4);
     SYSTEM_INFO si;
     GetSystemInfo(&si);

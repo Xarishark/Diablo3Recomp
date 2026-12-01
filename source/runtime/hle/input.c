@@ -1025,6 +1025,116 @@ static void key_stick(KeyStick *k, int keys, bool menu, float menu_speed, int32_
     if (!dx && !dy) { *ox = *oy = 0; return; }  // (no key, or opposite keys only)
     *ox = (int32_t)lroundf(cosf(k->ang) * 32767), *oy = (int32_t)lroundf(sinf(k->ang) * 32767);
 }
+// The inventory's equipment wheels with the keyboard (GitHub #31, Controls > "Keyboard steps through equipment wheel"):
+// in the hero tab and the follower tab Right = the next slot clockwise, Left = counterclockwise, Up / Down = the slot
+// across. Both tabs are screens of one base class (main+0x1f6990) whose ring object sits at screen+0xd0: +0x00 the
+// slot list (16-byte entries: float angle from the ring's centre, 0 = right, counterclockwise, then the slot's UI
+// handle; sorted by angle, so index - 1 = clockwise), +0x08 the count, +0x28 the selected index, +0x2c 1 while the
+// ring has the focus (0 while a slot's item list is open), +0x30 bit 0 = follows the stick. The game picks the slot
+// nearest the stick's angle while the stick is past 90 % tilt (Ring::Update main+0x389d40). A step pushes the left
+// stick at exactly the target slot's stored angle until the game has selected it (at most 8 frames), then lets go:
+// the game's own code turns the cursor, plays the sound and shows that slot's item, as for a controller. Screens:
+// [main+0x186dbe8] hero tab, [main+0x17e6308] follower tab; [screen+0x18] != 0 while it is open.
+// work\i31_kbd_wheel\proposal.md has the details.
+static bool d3_guest_ptr(uint64_t p) {
+    return !(p & 7) && ((p >= ALIAS_BASE && p < ALIAS_BASE + ALIAS_SIZE) || (p >= HEAP_BASE && p < HEAP_BASE + HEAP_MAX));
+}
+static uint64_t d3_wheel_ring(int *which) {
+    extern Module g_modules[4];
+    extern int g_nmodules;
+    static const uint32_t screens[2] = {0x186dbe8, 0x17e6308};  // (hero tab, follower tab)
+    if (!game_is_d3() || g_nmodules < 1 || g_modules[0].size <= 0x186dbe8) return 0;
+    for (int i = 0; i < 2; i++) {
+        uint64_t s = *(volatile uint64_t *)(uintptr_t)(g_modules[0].base + screens[i]);
+        if (!d3_guest_ptr(s) || !*(volatile uint32_t *)(uintptr_t)(s + 0x18)) continue;
+        uint64_t ring = s + 0xd0, list = *(volatile uint64_t *)(uintptr_t)ring, n = *(volatile uint64_t *)(uintptr_t)(ring + 8);
+        if (*(volatile uint32_t *)(uintptr_t)(ring + 0x2c) != 1 || !(*(volatile uint8_t *)(uintptr_t)(ring + 0x30) & 1)) continue;
+        if (n < 2 || n > 32 || !d3_guest_ptr(list)) continue;
+        if (which) *which = i;
+        return ring;
+    }
+    return 0;
+}
+static float wheel_angle(uint64_t ring, int i) {
+    return *(volatile float *)(uintptr_t)(*(volatile uint64_t *)(uintptr_t)ring + (uint64_t)i * 16);
+}
+static int wheel_nearest(uint64_t ring, int n, float a) {
+    int best = 0;
+    float bd = 99;
+    for (int i = 0; i < n; i++) {
+        float d = fabsf(ks_wrap(wheel_angle(ring, i) - a));
+        if (d < bd) bd = d, best = i;
+    }
+    return best;
+}
+// Replaces the left key stick's output while a wheel has the focus; false: no wheel (the key stick as before).
+static bool d3_wheel_keys(int l, int32_t *lx, int32_t *ly) {
+    static int log_on = -1;
+    if (log_on < 0) log_on = getenv("D3_LOG_KEY_WHEEL") != NULL;
+    static int prev_keys, target = -1, fail_sel = -2, fail_from = -1, last_which = -1, pending;
+    static uint64_t push_start, gap_until, next_repeat;
+    static int64_t last_n;
+    extern uint64_t renderer_present_count(void);
+    uint64_t f = renderer_present_count(), now = SDL_GetTicksNS();
+    int which = -1;
+    uint64_t ring = g_settings.key_wheel_steps ? d3_wheel_ring(&which) : 0;
+    if (log_on && which != last_which) LOG("[keywheel] frame %llu: wheel %s\n", (unsigned long long)f,
+                                           which == 0 ? "hero tab" : which == 1 ? "follower tab" : "off");
+    if (log_on && ring && (which != last_which || (int64_t)*(volatile uint64_t *)(uintptr_t)(ring + 8) != last_n)) {
+        int n = (int)*(volatile uint64_t *)(uintptr_t)(ring + 8);
+        char buf[512];
+        int o = 0;
+        for (int i = 0; i < n && o < (int)sizeof buf - 16; i++) o += snprintf(buf + o, sizeof buf - o, " %.1f", wheel_angle(ring, i) * 57.29578f);
+        LOG("[keywheel] %d slots, selected %d, angles:%s\n", n, *(volatile int32_t *)(uintptr_t)(ring + 0x28), buf);
+    }
+    last_which = which;
+    if (!ring) { prev_keys = l, target = -1, pending = 0; return false; }
+    int n = (int)*(volatile uint64_t *)(uintptr_t)(ring + 8), sel = *(volatile int32_t *)(uintptr_t)(ring + 0x28);
+    static int last_sel = -2;
+    if (log_on && sel != last_sel) LOG("[keywheel] frame %llu: selected %d\n", (unsigned long long)f, sel);
+    last_sel = sel;
+    if (n != last_n) target = -1, fail_sel = -2, last_n = n;  // (the slot list was rebuilt)
+    *lx = *ly = 0;
+    // a controller's stick away from rest always wins (no push mixed into it)
+    if ((int64_t)pad_lx * pad_lx + (int64_t)pad_ly * pad_ly > 8000ll * 8000) { prev_keys = l, target = -1; return true; }
+    if (target >= 0) {  // a push under way: until the game has selected the target, at most 8 frames
+        bool done = sel == target;
+        if (done || f - push_start >= 8 || target >= n) {
+            if (log_on) LOG("[keywheel] frame %llu: push to %d %s (selected %d)\n", (unsigned long long)f, target,
+                            done ? "done" : "gave up", sel);
+            if (!done) fail_sel = sel, fail_from = target;  // (the next step goes on from the slot it could not take)
+            target = -1, gap_until = f + 2;  // (then the stick rests at least 2 frames: the next push is a new move)
+        } else {
+            float a = wheel_angle(ring, target);
+            *lx = (int32_t)lroundf(cosf(a) * 32767), *ly = (int32_t)lroundf(sinf(a) * 32767);
+        }
+    }
+    // the step a key asks for: a new press, or every 180 ms after the first 400 ms while held
+    int pressed = l & ~prev_keys, step = 0;
+    if (pressed) next_repeat = now + 400000000ull;
+    else if (l && now >= next_repeat) pressed = l, next_repeat = now + 180000000ull;
+    prev_keys = l;
+    if (pressed & 8) step = 8; else if (pressed & 4) step = 4; else if (pressed & 3) step = pressed & 3;
+    if (step) pending = step;
+    if (pending && target < 0 && f >= gap_until) {
+        int from = sel == fail_sel && fail_from >= 0 && fail_from < n ? fail_from : sel, t;
+        if (from < 0 || from >= n)  // (nothing selected yet: the slot nearest the key's own direction)
+            t = wheel_nearest(ring, n, pending == 8 ? 0 : pending == 4 ? 3.14159265f : pending == 1 ? 1.5707963f : -1.5707963f);
+        else if (pending == 8) t = (from - 1 + n) % n;  // Right: clockwise
+        else if (pending == 4) t = (from + 1) % n;      // Left: counterclockwise
+        else t = wheel_nearest(ring, n, wheel_angle(ring, from) + 3.14159265f);  // Up / Down: across
+        if (log_on) LOG("[keywheel] frame %llu: key %x, %d slots, selected %d -> %d (%.1f deg)\n", (unsigned long long)f,
+                        pending, n, sel, t, wheel_angle(ring, t) * 57.29578f);
+        pending = 0, fail_sel = -2;
+        if (t != sel) {
+            target = t, push_start = f;
+            float a = wheel_angle(ring, t);
+            *lx = (int32_t)lroundf(cosf(a) * 32767), *ly = (int32_t)lroundf(sinf(a) * 32767);
+        }
+    }
+    return true;
+}
+
 static void key_sticks(int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     static KeyStick ks[2];
     static float menu_speed = -1;
@@ -1040,6 +1150,8 @@ static void key_sticks(int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
             held_key(g_bind_key[BIND_RS_LEFT]) << 2 | held_key(g_bind_key[BIND_RS_RIGHT]) << 3;
     key_stick(&ks[0], l, menu, menu_speed, lx, ly);
     key_stick(&ks[1], r, menu, menu_speed, rx, ry);
+    int32_t wx, wy;  // (the inventory's equipment wheels: the left stick keys step slot by slot - GitHub #31)
+    if (game_is_d3() && d3_wheel_keys(l, &wx, &wy)) *lx = wx, *ly = wy;
     static int dbg = -1;  // D3_LOG_KEY_STICK=1: the left key stick's output as it changes (frame, keys, x, y, degrees)
     static int32_t lastx, lasty;
     if (dbg < 0) dbg = getenv("D3_LOG_KEY_STICK") != NULL;

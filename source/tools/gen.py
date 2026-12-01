@@ -121,15 +121,19 @@ class Module:
     def _jump_table_static(self, br_pc, entry, end):
         """The common table shape read straight from the image, for tables the emulation trips over (stores to the
         stack, a loop around the lookup, a long window): `cmp wI, #N; b.hi/b.hs ...; [mov copies of wI];
-        adrp xB / add xB, xB, #lo; ldrsw xL, [xB, xI, lsl #2]; add xT, xL, xB; br xT` (work/install_speed)."""
+        adrp xB / add xB, xB, #lo; [mov xB2, xB]; ldrsw xL, [xB, xI, lsl #2]; add xT, xL, xB|xB2; br xT`
+        (work/install_speed). The bound may also be reached by a branch (cbz between cmp and b.hi, or a b.hi that only
+        a cbz jumps to), and the base may be set once far up the function."""
         if entry - self.base in self.no_static_tables:
             return None
+        plain = lambda a: self.lift(a).kind in ('op', 'asm')
+        is_cb = lambda w: (w & 0x7E000000) in (0x34000000, 0x36000000)  # cbz/cbnz/tbz/tbnz: no flags
         rt = bits(self.word(br_pc), 5, 5)
         add_at = ldr_at = None
         a = br_pc - 4
         while a >= entry and br_pc - a <= 4 * 16:  # add xT, xL, xB (64-bit, no shift)
             w = self.word(a)
-            if self.lift(a).kind not in ('op', 'asm'):
+            if not plain(a):
                 return None
             if (w & 31) == rt:
                 if (w & 0xFF20FC00) != 0x8B000000:
@@ -145,24 +149,37 @@ class Module:
         lr = br = ir = None
         while a >= entry and add_at - a <= 4 * 16:  # ldrsw xL, [xB, xI, lsl #2] (LSL / UXTW / SXTW, scaled)
             w = self.word(a)
-            if self.lift(a).kind not in ('op', 'asm'):
+            if not plain(a):
                 return None
             if (w & 31) in pair:
                 if (w & 0xFFE00C00) != 0xB8A00800 or not bits(w, 12, 1) or bits(w, 13, 3) not in (2, 3, 6):
                     return None
                 lr, br, ir = w & 31, bits(w, 5, 5), bits(w, 16, 5)
-                if br == lr or {lr, br} != set(pair):
-                    return None
                 ldr_at = a
                 break
             a -= 4
-        if ldr_at is None:
+        if ldr_at is None or lr not in pair or ir == br or br == lr and pair[0] == pair[1]:
             return None
+        other = pair[0] if pair[1] == lr else pair[1]
+        if other != br:  # the add uses a copy of the base: mov xO, xB after the base is set, nothing else writes xO
+            ok = False
+            a = ldr_at - 4
+            while a >= entry and ldr_at - a <= 4 * 16:
+                w = self.word(a)
+                if (w & 31) == other:
+                    ok = (w & 0xFFE0FFE0) == 0xAA0003E0 and bits(w, 16, 5) == br and plain(a)
+                    break
+                a -= 4
+            if not ok:
+                return None
+            for a2 in range(a + 4, add_at, 4):
+                if (self.word(a2) & 31) == other:
+                    return None
         base = None
         a = ldr_at - 4
-        while a >= entry and ldr_at - a <= 4 * 64:  # the base: the closest write of xB is add #lo after adrp
+        while a >= entry:  # the base: the closest write of xB is add #lo after adrp
             w = self.word(a)
-            if (w & 31) == br and self.lift(a).kind in ('op', 'asm'):
+            if (w & 31) == br and plain(a) and not ((w & 0x3B000000) == 0x39000000 and not bits(w, 22, 1)):
                 if (w & 0xFF800000) != 0x91000000 or bits(w, 5, 5) != br:
                     return None
                 lo = bits(w, 10, 12) << (12 if bits(w, 22, 1) else 0)
@@ -177,62 +194,120 @@ class Module:
                         base = (a2 & ~0xFFF) + (imm << 12) + lo
                         break
                     a2 -= 4
+                if base is not None and ldr_at - a > 4 * 64:
+                    # far up the function: only if nothing else in the whole function writes xB (a callee-saved
+                    # register holding the table address for the whole function)
+                    for a3 in range(entry, end, 4):
+                        w3 = self.word(a3)
+                        if a3 in (a, a2) or (w3 & 31) != br:
+                            continue
+                        if (w3 & 0x3B000000) == 0x39000000 and not bits(w3, 22, 1):
+                            continue  # (a store of xB)
+                        if (w3 & 0x7FC00000) in (0x29000000, 0x29800000, 0x28800000) or is_cb(w3) or \
+                                (w3 & 0xFF000010) == 0x54000000 or (w3 & 0x7F800000) == 0x71000000 and (w3 & 31) == 31:
+                            continue  # (stp of xB, branches, cmp)
+                        return None
                 break
-            if (w & 31) == br:
-                return None
             a -= 4
         if base is None:
             return None
-        guard = cmp = None
+
+        def bound_before(at, limit):
+            """cmp wC, #N closest before `at` with only moves / loads / stores / cb* between: (cmp address)"""
+            a = at - 4
+            while a >= entry and at - a <= limit:
+                w = self.word(a)
+                if (w & 0x7F80001F) == 0x7100001F and not bits(w, 22, 1):
+                    return a
+                if not ((w & 0x7FE0FFE0) == 0x2A0003E0 or (w & 0x0A000000) == 0x08000000 or
+                        (w & 0x7F000000) in (0x11000000, 0x51000000) or is_cb(w)):
+                    return None
+                a -= 4
+            return None
+        guard = None
         a = ldr_at - 4
-        while a >= entry and ldr_at - a <= 4 * 16:  # the bound: b.hi / b.hs, its cmp wC, #N just before
+        while a >= entry and ldr_at - a <= 4 * 16:  # the bound: b.hi / b.hs
             w = self.word(a)
             if (w & 0xFF000010) == 0x54000000 and bits(w, 0, 4) in (8, 2):
                 guard = a
                 break
-            if self.lift(a).kind not in ('op', 'asm'):
+            if not plain(a):
                 return None
             a -= 4
         if guard is None:
             return None
-        a = guard - 4
-        while a >= entry and guard - a <= 4 * 8:
-            w = self.word(a)
-            if (w & 0x7F80001F) == 0x7100001F and not bits(w, 22, 1):
-                cmp = a
-                break
-            if self.lift(a).kind not in ('op', 'asm'):
+        cmps = []
+        pw = self.word(guard - 4)
+        if self.lift(guard - 4).kind in ('b', 'br', 'ret'):  # only reached by branches: each must come from a cmp
+            for a in range(entry, end, 4):
+                w = self.word(a)
+                if is_cb(w):
+                    t = a + sext(bits(w, 5, 19 if (w & 0x7E000000) == 0x34000000 else 14),
+                                 19 if (w & 0x7E000000) == 0x34000000 else 14) * 4
+                elif (w & 0xFC000000) == 0x14000000 or (w & 0xFF000010) == 0x54000000:
+                    if (w & 0xFC000000) == 0x14000000:
+                        t = a + sext(bits(w, 0, 26), 26) * 4
+                    else:
+                        t = a + sext(bits(w, 5, 19), 19) * 4
+                    if t == guard:
+                        return None  # (b / b.cond into the bound: flags from somewhere else)
+                    continue
+                else:
+                    continue
+                if t == guard:
+                    c = bound_before(a, 4 * 8)
+                    if c is None:
+                        return None
+                    cmps.append((c, a))
+            if not cmps:
                 return None
-            a -= 4
-        if cmp is None:
+        else:
+            c = bound_before(guard, 4 * 8)
+            if c is None:
+                return None
+            cmps.append((c, guard - 4))
+        bounds = {(bits(self.word(c), 5, 5), bits(self.word(c), 10, 12)) for c, _ in cmps}
+        if len(bounds) != 1:
             return None
-        for a in range(cmp + 4, guard, 4):  # between them only moves / loads / stores (no ccmp or other flag writer:
-            w = self.word(a)                # main+0x481b74 bounds with cmp w8,#0; ccmp w2,#0x10)
-            if not ((w & 0x7FE0FFE0) == 0x2A0003E0 or (w & 0x0A000000) == 0x08000000 or
-                    (w & 0x7F000000) in (0x11000000, 0x51000000)):
-                return None
-        w = self.word(cmp)
-        cr, limit = bits(w, 5, 5), bits(w, 10, 12)
+        cr, limit = bounds.pop()
         count = limit + 1 if bits(self.word(guard), 0, 4) == 8 else limit
         if count < 2 or count > 4096:
             return None
-        regs = set(self._index_regs(cmp, ldr_at, cr))  # the index: wC or a plain copy of it
-        if ir not in regs:
-            return None
-        for a in range(cmp + 4, ldr_at, 4):  # nothing else writes the index between the cmp and the load
-            w = self.word(a)
-            if (w & 31) == ir and not ((w & 0x7FE0FFE0) == 0x2A0003E0 and bits(w, 16, 5) in regs) and \
-                    not ((w & 0x7F800000) in (0x12000000, 0x53000000, 0x13000000) and bits(w, 5, 5) in regs):
-                if (w & 0xFF000010) == 0x54000000 or (w & 0x3B000000) == 0x39000000 and not bits(w, 22, 1):
-                    continue  # (b.cond; str/strb/strh: their low bits are the stored register, not a write)
+        for cmp, src in cmps:  # the index: wC or a plain copy, written by nothing else on the way to the load
+            path = list(range(cmp + 4, src + 4, 4)) + list(range(guard + 4, ldr_at, 4))  # (cmp..src, guard..ldr)
+            # (copies: mov, or uxtw / sxtw - UBFM / SBFM #0, #31 - of a register holding the bounded value)
+            copy = lambda w: (bits(w, 16, 5) if (w & 0x7FE0FFE0) == 0x2A0003E0 else
+                              bits(w, 5, 5) if (w & 0x7F800000) in (0x53000000, 0x13000000) and
+                              bits(w, 16, 6) == 0 and bits(w, 10, 6) == 31 else None)
+            regs = {cr}
+            for a in path:  # (in order: a register written by anything else stops holding the value)
+                w = self.word(a)
+                rd, c = w & 31, copy(w)
+                if c is not None and c in regs:
+                    regs.add(rd)
+                elif rd in regs and not ((w & 0xFF000010) == 0x54000000 or is_cb(w) or
+                                         (w & 0x3B000000) == 0x39000000 and not bits(w, 22, 1)):
+                    regs.discard(rd)
+            if ir not in regs:
+                return None
+            for a in path:
+                w = self.word(a)
+                if (w & 31) != ir:
+                    continue
+                c = copy(w)
+                if c is not None and (c == cr or c in regs):
+                    continue
+                if (w & 0xFF000010) == 0x54000000 or is_cb(w) or \
+                        (w & 0x3B000000) == 0x39000000 and not bits(w, 22, 1):
+                    continue  # (b.cond / cb*: no write; str/strb/strh: their low bits are the stored register)
                 return None
         off = base - self.base
         img = self.nso.image
         if off < 0 or off + 4 * count > len(img):
             return None
         targets = set()
-        for i in range(count):
-            e = struct.unpack_from('<i', img, off + 4 * i)[0]
+        for k in range(count):
+            e = struct.unpack_from('<i', img, off + 4 * k)[0]
             t = base + e
             if not (entry <= t < end) or t % 4:
                 return None
@@ -617,7 +692,9 @@ class Module:
                     cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in jt)
                     out.append(f'    switch ({ins.target}) {{ {cases} default: break; }}')
                     if all_labels:
-                        out.append(f'    c->pc = {ins.target}; goto L_dispatch;')
+                        # (an unconfirmed table's miss is logged too: the fallback then takes it where it goes)
+                        miss = f'rt_table_miss(c, {hx(a)}); ' if a in self.unconfirmed else ''
+                        out.append(f'    c->pc = {ins.target}; {miss}goto L_dispatch;')
                     else:
                         out.append(f'    c->pc = {ins.target}; rt_table_miss(c, {hx(a)}); '
                                    f'__attribute__((musttail)) return rt_dispatch(c);')
@@ -630,10 +707,21 @@ class Module:
         if last not in ('b', 'br', 'ret', 'trap'):
             out.append('    ' + jump(end) if end < self.hi else f'    rt_udf(c, {hx(end)});')
         if all_labels:
+            # The fallback jump re-enters the function at its top (RESUME, put in after the patches by
+            # write_if_changed): pc tagged with bit 63, tail call through a pointer LLVM can't see through, then the
+            # switch over every instruction. Same jumps as a switch here at the bottom, but no loop around the whole
+            # function: with the switch here, LLVM's loop passes took ~40 min at -O1 on PCRE compile (main+0x217b0,
+            # 15388 instructions). The body has no locals of its own (all state is in c), so a new frame is the same.
             out.append('L_dispatch:')
+            out.append(f'    {{ void (*volatile re_)(Cpu *) = {fname(entry)}; c->pc |= 1ull << 63; '
+                       f'__attribute__((musttail)) return re_(c); }}')
             cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in range(entry, end, 4))
-            out.append(f'    switch (c->pc) {{ {cases} default: break; }}')
-            out.append('    __attribute__((musttail)) return rt_dispatch(c);')
+            RESUME[fname(entry)] = (
+                f'    if (__builtin_expect(c->pc >> 63, 0)) {{  /* re-entry from L_dispatch (gen.py) */\n'
+                f'        c->pc &= ~(1ull << 63);\n'
+                f'        switch (c->pc) {{ {cases} default: break; }}\n'
+                f'        __attribute__((musttail)) return rt_dispatch(c);\n'
+                f'    }}\n')
         out.append('}')
         self._refs = refs
         return out
@@ -660,10 +748,20 @@ if _os.path.exists(_rv):
 D3_PATCH = None  # (Diablo III: tools/d3_gen_patch.py, applied to each chunk as it is written)
 
 
+RESUME = {}  # function name -> its fallback's re-entry switch, first thing in the function (emit_function)
+
+
 def write_if_changed(path, text):
     """Leaves unchanged chunks untouched so make only recompiles what a patch affected."""
     if D3_PATCH and path.endswith('.c'):
         text = D3_PATCH.apply_text(os.path.basename(path), text)
+    if path.endswith('.c'):  # (after the patches: their anchors are the function's first lines as emitted)
+        for fn in re.findall(r'^void (f_[0-9a-f]+)\(Cpu \*c\) \{$', text, re.M):
+            if fn in RESUME:
+                head = f'void {fn}(Cpu *c) {{\n'
+                if text.count(head) != 1:
+                    raise ValueError(f'resume: {fn} not found once')
+                text = text.replace(head, head + RESUME.pop(fn))
     try:
         with open(path) as f:
             if f.read() == text:
@@ -829,6 +927,8 @@ def main():
         nchunks += 1
         # (the start screen's setup reads these for its progress bar: runtime/gamebuild.c)
         print(f'{args.name}: progress {ci}/{len(order)} files {nchunks}', file=sys.stderr, flush=True)
+    if RESUME:
+        raise ValueError(f'resume: not put in: {sorted(RESUME)[:5]}')
     for fn in os.listdir(args.outdir):  # an earlier run's extra chunks
         mm = re.fullmatch(re.escape(args.name) + r'_(\d{3})\.c', fn)
         if mm and int(mm.group(1)) >= nchunks:

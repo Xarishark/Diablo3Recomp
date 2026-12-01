@@ -60,6 +60,7 @@ typedef struct {
     bool show_fps;
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
     bool key_stick_smooth;  // keyboard sticks turn smoothly instead of jumping (runtime/hle/input.c key_stick_*)
+    bool key_wheel_steps;   // stick keys step slot by slot through the inventory's equipment wheels (input.c d3_wheel_*)
     bool rumble;         // controller vibration from the game (runtime/hle/input.c)
     int rumble_strength; // its intensity, percent (25 / 50 / 75 / 100)
     bool controller_light; // the controller's light bar shows Link's health (runtime/led.h, hle/input.c)
