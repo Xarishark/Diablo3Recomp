@@ -1072,7 +1072,8 @@ static void tab_audio(void) {
     if (game_is_d3()) {  // (GitHub #35: hle/d3_voice.c - the game's voice language from an installed voice pack)
         static const char *langs[] = {"Auto", "English (US)", "English (UK)", "English (Singapore)", "Spanish (Spain)",
                                       "Spanish (Latin America)", "French", "Italian", "German", "Korean",
-                                      "Portuguese (Brazil)", "Russian", "Chinese (Simplified)", "Chinese (Traditional)"};
+                                      "Portuguese (Brazil)", "Russian", "Chinese (Simplified)", "Chinese (Traditional)",
+                                      "Turkish", "Polish", "Portuguese (Portugal)", "Japanese", "Chinese (ztCN)"};
         const int nl = (int)(sizeof langs / sizeof *langs);
         int vi = g_settings.voice_language >= 2 && g_settings.voice_language - 1 < nl ? g_settings.voice_language - 1 : 0;
         const char *packs = d3_voice_packs_text();

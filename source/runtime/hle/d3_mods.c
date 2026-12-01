@@ -247,7 +247,7 @@ enum { F_MOVESPEED = 0x0c8000, F_ATKSPEED = 0x6cc700, F_INSLOT = 0x489280, F_ANC
        O_APPGLOBALS = 0x1905610, GOT_APPGLOBALS = 0x114a840,
        F_PUBFILE = 0x066b10, F_PUBFILE_DONE = 0x070850, F_CR_DATA = 0x185f70, F_CR_FAILED = 0x185aa0, F_CR_SAVE = 0x04edc0,
        F_CR_GRANT = 0x7764e0, F_SEASON_NUM = 0x72e090, F_IS_SEASONAL = 0x4c8df0,
-       F_XP_ADD = 0x79ff40, F_CURRENCY = 0x47ffb0, F_CR_HANDLE = 0x775cd0, F_ATTRGETI = 0x46fb20,
+       F_XP_ADD = 0x79ff40, F_CURRENCY = 0x47ffb0, F_CR_HANDLE = 0x775cd0, F_ATTRGETI = 0x46fb20, F_STACKQTY = 0x4852d0,
        F_DURABILITY = 0x503df0, F_DEATH_DURABILITY = 0x841ac0, F_IS_LEGENDARY = 0x4f48e0, F_ALWAYS_ANCIENT = 0x50e910,
        F_CAN_ANCIENT = 0x504f90 };
 // attribute ids (d3hack attributes.hpp, checked for 2.7.7 by Diablo III Mobile)
@@ -489,14 +489,22 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
         // free cube puts 1 << 32 there instead (k_sites 0x8819d4), so a recipe works with none of its materials (GitHub #31).
         // The cube window checks first (main+0x235840 sets "missing core ingredients", error 0xa1, when a material's
         // amount owned is below the recipe's): not set with free cube; items (by GBID, main+0x235a20) stay checked
-        if (!getenv("D3_MODS_LOG")) return 0;
+        // Logged whenever free cube is on (GitHub #31: a player's augment said "Conversion failed" with a grey gem slot;
+        // each item's stack size, or "gone" when the server has no such item, tells why next time)
+        if (!getenv("D3_MODS_LOG") && !cheat(D3C_CUBE)) return 0;
         uint64_t m = c->x[0];
         uint32_t ni = LD32(m + 0x2c), nc = LD32(m + 0x58);
-        char buf[256];
+        char buf[512];
         int k = snprintf(buf, sizeof buf, "items %u:", ni);
-        for (uint32_t i = 0; i < ni && i < 9 && k < 200; i++) k += snprintf(buf + k, sizeof buf - k, " %#x", LD32(m + 8 + 4 * i));
+        for (uint32_t i = 0; i < ni && i < 9 && k < 400; i++) {
+            uint32_t id = LD32(m + 8 + 4 * i);
+            uint64_t acd = id == 0xffffffffu ? 0 : gcall3(c, F_ACDGET, id, 0, 0);
+            uint32_t q = acd ? (uint32_t)gcall3(c, F_STACKQTY, acd, 0, 0) : 0;  // (0 for items that don't stack: 1, as the game counts)
+            if (acd) k += snprintf(buf + k, sizeof buf - k, " %#x (x%u)", id, q ? q : 1);
+            else k += snprintf(buf + k, sizeof buf - k, " %#x (gone)", id);
+        }
         k += snprintf(buf + k, sizeof buf - k, "; materials %u:", nc);
-        for (uint32_t i = 0; i < nc && i < 9 && k < 240; i++) k += snprintf(buf + k, sizeof buf - k, " %#x", LD32(m + 0x34 + 4 * i));
+        for (uint32_t i = 0; i < nc && i < 9 && k < 480; i++) k += snprintf(buf + k, sizeof buf - k, " %#x", LD32(m + 0x34 + 4 * i));
         LOG("[d3mods] cube transmute: %s%s\n", buf, cheat(D3C_CUBE) ? " (free cube)" : "");
         return 0;
     }

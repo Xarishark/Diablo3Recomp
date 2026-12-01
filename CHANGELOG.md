@@ -2,6 +2,16 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.14 (2026-12-01)
+- **Japanese voice pack:** the game knows 20 voice languages, not the 15 the voice pack support looked for. Japanese
+  (and Turkish, Polish, Portuguese (Portugal) and one more Chinese, "ztCN") voice packs are now found, used and
+  offered in PC Settings > Audio > Voice language. A pack in a language that still isn't known is named in the log. (#36)
+- DLC files without a ticket inside (some dumps have none) are now recognized by the add-on ID in their file name.
+- Mods: with **Free Kanai's Cube** on, the log notes each cube item's stack size when you transmute (to track down a
+  rare "Conversion failed", #31).
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.13 below.
+
 ## v1.3.13 (2026-12-01)
 - **Voice packs just work:** an installed voice pack is now used automatically - no file editing. The Switch version
   only switches voices through a hidden setting its menus never show, so the game kept using English (US) voices.

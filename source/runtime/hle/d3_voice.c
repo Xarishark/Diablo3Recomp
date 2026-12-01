@@ -3,7 +3,8 @@
 // The Switch version takes its voice language from one line of its settings file, prefs.dat:
 // `SelectedAudioLocale "2"`. The number is an index into the game's locale table (built at main+0xa4b960, names at
 // 0x7001a63cec + 0x0c, 16 bytes each): 0 Invalid, 1 Global, 2 enUS, 3 enGB, 4 enSG, 5 esES, 6 esMX, 7 frFR, 8 itIT,
-// 9 deDE, 10 koKR, 11 ptBR, 12 ruRU, 13 zhCN, 14 zhTW. The game writes "2" (enUS, the voices in the base game) and its
+// 9 deDE, 10 koKR, 11 ptBR, 12 ruRU, 13 zhCN, 14 zhTW, 15 trTR, 16 plPL, 17 ptPT, 18 jpJP, 19 ztCN (GitHub #36: only
+// 0-14 were known, so the Japanese pack was never seen). The game writes "2" (enUS, the voices in the base game) and its
 // menus never offer to change it, so an installed voice pack was never used.
 //
 // A voice pack (setup unpacks it to <data folder>\dlc\<add-on id>\romfs.bin) holds <locale>_<part>.cpk files at its
@@ -28,13 +29,15 @@
 
 extern bool game_is_d3(void);
 
-#define D3_LOCALES 15
+#define D3_LOCALES 20
 static const char *const g_codes[D3_LOCALES] = {"", "", "enUS", "enGB", "enSG", "esES", "esMX", "frFR", "itIT",
-                                                "deDE", "koKR", "ptBR", "ruRU", "zhCN", "zhTW"};
+                                                "deDE", "koKR", "ptBR", "ruRU", "zhCN", "zhTW", "trTR", "plPL",
+                                                "ptPT", "jpJP", "ztCN"};
 static const char *const g_names[D3_LOCALES] = {"", "", "English (US)", "English (UK)", "English (Singapore)",
                                                 "Spanish (Spain)", "Spanish (Latin America)", "French", "Italian",
                                                 "German", "Korean", "Portuguese (Brazil)", "Russian",
-                                                "Chinese (Simplified)", "Chinese (Traditional)"};
+                                                "Chinese (Simplified)", "Chinese (Traditional)", "Turkish", "Polish",
+                                                "Portuguese (Portugal)", "Japanese", "Chinese (ztCN)"};
 
 static int g_pack_n = -1, g_packs[16];  // installed packs' locales, in folder order
 
@@ -47,7 +50,8 @@ static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v;
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 // a RomFS image's language: the <locale> of its root <locale>_*.cpk files (0: none found)
-static int romfs_locale(const char *path) {
+static int romfs_locale(const char *path, char unknown[5]) {  // (unknown: the first <xxXX>_*.cpk code not in the table)
+    unknown[0] = 0;
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     uint8_t h[0x50];
@@ -60,9 +64,11 @@ static int romfs_locale(const char *path) {
                 uint32_t nl = rd32(m + o + 0x1c);
                 if (o + 0x20 + nl > ms) break;
                 const char *nm = (const char *)m + o + 0x20;
-                if (nl > 9 && nm[4] == '_' && !memcmp(nm + nl - 4, ".cpk", 4))
+                if (nl > 9 && nm[4] == '_' && !memcmp(nm + nl - 4, ".cpk", 4)) {
                     for (int i = 2; i < D3_LOCALES; i++)
                         if (!memcmp(nm, g_codes[i], 4)) { loc = i; break; }
+                    if (!loc && !unknown[0]) memcpy(unknown, nm, 4), unknown[4] = 0;
+                }
                 o += 0x20 + ((nl + 3) & ~3u);
             }
         }
@@ -84,10 +90,13 @@ static void scan_packs(void) {
         if (strlen(e->d_name) != 16 || strspn(e->d_name, "0123456789abcdefABCDEF") != 16) continue;
         char img[1500];
         snprintf(img, sizeof img, "%s/%s/romfs.bin", dir, e->d_name);
-        int loc = romfs_locale(img);
+        char unknown[5];
+        int loc = romfs_locale(img, unknown);
         if (loc > 2) {
             g_packs[g_pack_n++] = loc;
             LOG("[voice] voice pack %s: %s (%s)\n", e->d_name, g_names[loc], g_codes[loc]);
+        } else if (unknown[0]) {
+            LOG("[voice] DLC %s: voices for a language this version doesn't know (\"%s\"): not used\n", e->d_name, unknown);
         }
     }
     if (d) closedir(d);

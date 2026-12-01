@@ -94,6 +94,14 @@ static void aoc_scan(void) {
             }
         }
         fclose(f);
+        // no ticket inside (some dumps have none; setup goes by the name then too): the "0100..." ID in the file name
+        for (const char *q = e->d_name; !found && *q; q++) {
+            if (strspn(q, "0123456789abcdefABCDEF") < 16) continue;
+            char hex[17];
+            memcpy(hex, q, 16); hex[16] = 0;
+            uint64_t id = strtoull(hex, NULL, 16);
+            if ((id & ~0xFFFull) == D3_AOC_BASE && (id & 0xFFF)) found = (uint32_t)(id & 0xFFF);
+        }
         if (!found) { LOG("[aoc] %s: not one of this game's DLC packs\n", e->d_name); continue; }
         bool dup = false;
         for (int i = 0; i < aoc_n; i++) dup |= aoc_idx[i] == found;
