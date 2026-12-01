@@ -8,7 +8,12 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.12 (2026-12-01)
+## What's new in v1.3.13 (2026-12-01)
+- Voice packs are used automatically (no file editing); PC Settings > Audio > Voice language to choose. (#35)
+- No game code rebuild: updating is quick.
+- (v1.3.12) Everything below.
+
+### v1.3.12 (2026-12-01)
 - The game code builds much faster: about 9 minutes instead of 52 on a test laptop.
 - Keyboard: the stick keys step through the inventory's equipment wheel slot by slot. (#31)
 - The first start after updating builds the game code again, once.
@@ -104,7 +109,8 @@ Earlier releases: see [CHANGELOG.md](CHANGELOG.md).
 - **Your own `prod.keys`**, dumped from your own Switch (firmware 22.5.0 or newer).
 - **DLC (optional):** your own Diablo III DLC NSPs. The game then sees them as installed and unlocks their items.
 - **Voice packs (optional):** your own Diablo III voice pack NSPs (free add-ons on the Switch). Put them in the `data`
-  folder like the DLC: the next start unpacks their voices once, and the game can then use that voice language.
+  folder like the DLC: the next start unpacks their voices once, and the game then uses that voice language
+  automatically (PC Settings > Audio > Voice language to change it).
 - Windows 10/11 x64, a graphics card with Vulkan 1.3, a CPU with AVX2, and about 25 GB of free space for the setup.
 - A controller is recommended (DualSense, DualShock 4, Xbox and others). The keyboard works too (WASD left stick,
   K / J / L / I for A / B / X / Y; change them in PC Settings > Controls), with key icons in the game if you choose

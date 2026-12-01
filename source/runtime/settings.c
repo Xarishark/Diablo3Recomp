@@ -234,6 +234,7 @@ void settings_load(void) {
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
         else if (!strcmp(key, "dpad_move")) g_settings.dpad_move = atoi(val) != 0;
         else if (!strcmp(key, "key_stick_smooth")) g_settings.key_stick_smooth = atoi(val) != 0;
+        else if (!strcmp(key, "voice_language")) g_settings.voice_language = atoi(val);
         else if (!strcmp(key, "key_wheel_steps")) g_settings.key_wheel_steps = atoi(val) != 0;
         else if (!strcmp(key, "rumble")) g_settings.rumble = atoi(val) != 0;
         else if (!strcmp(key, "rumble_strength")) g_settings.rumble_strength = atoi(val);
@@ -341,6 +342,7 @@ void settings_save(void) {
     fprintf(f, "dpad_move = %d\n", g_settings.dpad_move);
     fprintf(f, "key_stick_smooth = %d\n", g_settings.key_stick_smooth);
     fprintf(f, "key_wheel_steps = %d\n", g_settings.key_wheel_steps);
+    fprintf(f, "voice_language = %d\n", g_settings.voice_language);
     fprintf(f, "rumble = %d\n", g_settings.rumble);
     fprintf(f, "rumble_strength = %d\n", g_settings.rumble_strength);
     fprintf(f, "controller_light = %d\n", g_settings.controller_light);

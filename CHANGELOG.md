@@ -2,6 +2,14 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.13 (2026-12-01)
+- **Voice packs just work:** an installed voice pack is now used automatically - no file editing. The Switch version
+  only switches voices through a hidden setting its menus never show, so the game kept using English (US) voices.
+  New: PC Settings > Audio > "Voice language" (Auto = your voice pack's language if one is installed, else English
+  (US); or pick a language). It shows which voice packs are installed and applies the next time the game starts. (#35)
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.12 below.
+
 ## v1.3.12 (2026-12-01)
 - **The game code builds much faster:** about 9 minutes instead of 52 for a first start on a test laptop (i7-14650HX),
   less on a fast desktop. A few giant game functions took up to 45 minutes each to compile; the code generator now

@@ -60,6 +60,7 @@ typedef struct {
     bool show_fps;
     bool dpad_move;      // the d-pad (and arrow keys) move Link like the stick
     bool key_stick_smooth;  // keyboard sticks turn smoothly instead of jumping (runtime/hle/input.c key_stick_*)
+    int voice_language;     // Diablo III voice language: 0 Auto (an installed voice pack), else the game's locale index (hle/d3_voice.c)
     bool key_wheel_steps;   // stick keys step slot by slot through the inventory's equipment wheels (input.c d3_wheel_*)
     bool rumble;         // controller vibration from the game (runtime/hle/input.c)
     int rumble_strength; // its intensity, percent (25 / 50 / 75 / 100)

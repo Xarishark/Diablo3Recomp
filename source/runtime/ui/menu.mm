@@ -18,6 +18,7 @@
 #ifndef __APPLE__
 extern "C" uint64_t vk_imgui_texture_rgba(const void *rgba, int w, int h);  // (nvn/vulkan/imgui_glue.cpp)
 extern "C" int d3_prompts_xbox(void);  // (hle/input.c: Diablo III's button pictures in Xbox style)
+extern "C" const char *d3_voice_packs_text(void);  // (hle/d3_voice.c: the installed voice packs' languages)
 extern "C" int d3_pad_view_is_minus(SDL_Gamepad *g);  // (hle/input.c: no touchpad - View is the game menu)
 extern "C" uint8_t *texpatch_d3_embedded_logo(uint32_t *w, uint32_t *h);  // (nvn/texpatch.c: a private build's logo)
 extern "C" volatile int g_d3_ui_art_gen;  // (runtime/hle/d3_art.c: bumped when it writes a menu piece)
@@ -1067,6 +1068,21 @@ static void tab_audio(void) {
         const char *modes[] = {"Stereo", "Mono"};
         opt_choice("Sound", &g_settings.sound_mono, modes, 2, 0,
                    "Stereo: left and right speakers. Mono: the same sound from both, for one speaker or one ear.");
+    }
+    if (game_is_d3()) {  // (GitHub #35: hle/d3_voice.c - the game's voice language from an installed voice pack)
+        static const char *langs[] = {"Auto", "English (US)", "English (UK)", "English (Singapore)", "Spanish (Spain)",
+                                      "Spanish (Latin America)", "French", "Italian", "German", "Korean",
+                                      "Portuguese (Brazil)", "Russian", "Chinese (Simplified)", "Chinese (Traditional)"};
+        const int nl = (int)(sizeof langs / sizeof *langs);
+        int vi = g_settings.voice_language >= 2 && g_settings.voice_language - 1 < nl ? g_settings.voice_language - 1 : 0;
+        const char *packs = d3_voice_packs_text();
+        char desc[512];
+        snprintf(desc, sizeof desc,
+                 "The language of the voices. Auto: your voice pack's language if one is installed, else English (US). "
+                 "Other languages need their voice pack NSP in the data folder. Applies the next time the game starts.\n\n"
+                 "Installed voice packs: %s.", *packs ? packs : "none");
+        if (opt_choice("Voice language", &vi, langs, nl, 0, desc))
+            g_settings.voice_language = vi ? vi + 1 : 0;
     }
     if (!game_is_d3())
     opt_toggle("Room reverb", &g_settings.reverb, true,

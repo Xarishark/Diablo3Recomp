@@ -985,6 +985,10 @@ static void file(Service *s, IpcReq *req, IpcResp *resp) {
         if (n > 0) {  // (Diablo III: its sound volumes, from its settings file - hle/d3_volume.c)
             extern void d3_volume_prefs_read(const char *path, uint64_t addr, int64_t off, int64_t size);
             d3_volume_prefs_read(f->path, b->addr, off, n);
+            // (and its voice language: an installed voice pack's - hle/d3_voice.c; whole: the file in this one read)
+            extern void d3_voice_prefs_read(const char *path, uint64_t addr, int64_t off, int64_t size, bool whole);
+            struct stat vst;
+            d3_voice_prefs_read(f->path, b->addr, off, n, off == 0 && (n < size || (!fstat(f->fd, &vst) && vst.st_size == n)));
         }
         OUT(int64_t, 0) = n < 0 ? 0 : n;
         resp_size(resp, 8);
