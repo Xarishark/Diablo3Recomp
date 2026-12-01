@@ -48,6 +48,8 @@ MOD_ENTRIES = [
     0x96b4c0,  # Dark Alchemy node cost taken on the server (altars need no ingredients, GitHub #22)
     0x419ec0,  # the console HUD's buff bar: add / refresh one buff's box (no box for buffs without icon art, GitHub #31)
     0x961510,  # the server handles the client's messages: D3_TEST_TOUR's waypoint stops (crash hunt, a test only)
+    0x6a2a20,  # the transmute's recipe match (D3_MODS_LOG: its answer, GitHub #31)
+    0x882340,  # the transmute's recipe run (D3_MODS_LOG: its answer and error code, GitHub #31)
 ]
 # Instruction variants, switched at run time (d3_mods_word: 0 = the game's own instruction): main offset ->
 # (the original word, checked by gen.py; [the variant word]) or [(a number, C written by hand)]. d3_mods.c k_sites has
@@ -73,6 +75,12 @@ MOD_VARIANTS = {
                                              #   recipe needs is taken anyway (it waited for more, GitHub #31)
     0x6a2b9c: (0xeb08035f, [0xf100075f]),   #   the transmute's recipe match: cmp x26, x8 (amount found vs needed) ->
                                              #   cmp x26, #1: an ingredient you have at least one of counts as enough
+    0x882d0c: (0x340000c0, [(1, 'if ((uint32_t)c->x[0] == 0 || c->x[25] != 0) { goto L_7000882d24; }')]),
+                                             #   Augment Ancient sorts the cube's items: only the FIRST one with an
+                                             #   ancient rank is the item to augment. Gems dropped with the Legendary
+                                             #   Drops ancient / primal modes before v1.3.8 carry a rank too and were
+                                             #   taken instead ("Conversion failed", GitHub #31); later ones go on to
+                                             #   the gem checks
     0x6a265c: (0xbc685928, [0x1e2e1008]),   # gem100: legendary gem upgrade chance -> 1.0
     0x349ba8: (0xbd406662, [0x1e2e1002]),   # gemfast: gem upgrade progress step -> 1.0
     0x7dfa58: (0x2a0003f6, [(1, 'c->x[22] = (uint32_t)c->x[0]; c->x[0] = 150; '

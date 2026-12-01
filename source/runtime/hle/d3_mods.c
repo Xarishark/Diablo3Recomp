@@ -139,7 +139,7 @@ static const struct { uint32_t off, word, cheat; } k_sites[] = {
     {0x236d20, 0x52800008, D3C_CRAFT}, {0x236d24, 0x52800009, D3C_CRAFT}, {0x236d28, 0x5280000a, D3C_CRAFT},
     {0x236d30, 0x52800008, D3C_CRAFT},
     {0x8819d4, 0xf9005bfa, D3C_CUBE}, {0x235840, 0xb900451f, D3C_CUBE},
-    {0x2350c0, 0xd503201f, D3C_CUBE}, {0x6a2b9c, 0xf100075f, D3C_CUBE},
+    {0x2350c0, 0xd503201f, D3C_CUBE}, {0x6a2b9c, 0xf100075f, D3C_CUBE}, {0x882d0c, 1, D3C_CUBE},
     {0x6a265c, 0x1e2e1008, D3C_GEM100}, {0x349ba8, 0x1e2e1002, D3C_GEMFAST}, {0x7dfa58, 1, D3C_GEM150},
     {0x47ad7c, 0xd503201f, D3C_RESOURCE}, {0x844ce4, 0x52807ce3, D3C_ORBS}, {0x4fbae4, 0x14000017, D3C_LEGENDARY},
     {0x97f65c, 0x528f78e9, D3C_EASYKILL}, {0x97f660, 0x72abb289, D3C_EASYKILL}, {0x0bb550, 0x52801fe9, D3C_REDDMG},
@@ -495,6 +495,10 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
         uint64_t m = c->x[0];
         uint32_t ni = LD32(m + 0x2c), nc = LD32(m + 0x58);
         char buf[512];
+        // (the game calls below use the registers: the transmute this runs at the entry of gets its own back - without
+        // this, v1.3.14's handler ran with the wrong message and the cube window waited for an answer forever, #31)
+        static Cpu saved;
+        saved = *c;
         int k = snprintf(buf, sizeof buf, "items %u:", ni);
         for (uint32_t i = 0; i < ni && i < 9 && k < 400; i++) {
             uint32_t id = LD32(m + 8 + 4 * i);
@@ -505,8 +509,24 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
         }
         k += snprintf(buf + k, sizeof buf - k, "; materials %u:", nc);
         for (uint32_t i = 0; i < nc && i < 9 && k < 480; i++) k += snprintf(buf + k, sizeof buf - k, " %#x", LD32(m + 0x34 + 4 * i));
+        *c = saved;
         LOG("[d3mods] cube transmute: %s%s\n", buf, cheat(D3C_CUBE) ? " (free cube)" : "");
         return 0;
+    }
+    case 0x70006a2a20ull:  // the transmute's recipe match (D3_MODS_LOG: its answer, only the call from main+0x881b34)
+        if (!getenv("D3_MODS_LOG") || c->x[30] != 0x7000881b38ull) return 0;
+        call_orig(c, addr);
+        LOG("[d3mods] cube transmute: recipe match %s\n", (uint32_t)c->x[0] ? "found" : "NONE");
+        return 1;
+    case 0x7000882340ull: {  // the transmute's recipe run: its answer and error code (with free cube or D3_MODS_LOG).
+        // (x2 = the recipe kind: 13 Augment Ancient, which sorts its items through main+0x4f5a50 Ancient_Rank > 0 -
+        // see k_sites 0x882d0c)
+        if (!getenv("D3_MODS_LOG") && !cheat(D3C_CUBE)) return 0;
+        uint64_t errp = c->x[1];
+        uint32_t kind = (uint32_t)c->x[2], w4 = (uint32_t)c->x[4];
+        call_orig(c, addr);
+        LOG("[d3mods] cube transmute: recipe run (kind %u, %u) %s (error %#x)\n", kind, w4, (uint32_t)c->x[0] ? "ok" : "FAILED", LD32(errp));
+        return 1;
     }
     case 0x70004b8530ull: {  // Dark Alchemy (the Altar of Rites): "can this node be unlocked" (ACD *, node 0..29, item to
         // sacrifice or NULL) -> -1 yes, 0x58 a cost not met, 0x34 an item needed. The altar's window sends the unlock

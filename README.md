@@ -8,10 +8,14 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.14 (2026-12-01)
+## What's new in v1.3.15 (2026-12-01)
+- Free Kanai's Cube: Augment Ancient works with fewer than 3 gems again; the cube no longer hangs after a transmute. (#31)
+- The first start after updating builds the changed parts of the game code (quick).
+- (v1.3.14) Everything below.
+
+### v1.3.14 (2026-12-01)
 - Japanese voice packs (and Turkish, Polish, Portuguese (Portugal)) are found and used. (#36)
 - DLC files without a ticket inside are recognized by the ID in their file name.
-- No game code rebuild: updating is quick.
 - (v1.3.13) Everything below.
 
 ### v1.3.13 (2026-12-01)

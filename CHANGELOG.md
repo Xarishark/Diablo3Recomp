@@ -2,6 +2,15 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.15 (2026-12-01)
+- Mods: **Free Kanai's Cube** - Augment Ancient Item works with fewer than 3 gems again. Gems picked up with the
+  Legendary Drops "Ancient" / "Primal" modes before v1.3.8 were marked as ancient themselves, so the cube took the gem
+  as the item to augment and said "Conversion failed". Now the first ancient item in the cube is the one augmented. (#31)
+- Fixed (v1.3.14): with Free Kanai's Cube on, after a transmute the cube window could hang with no buttons (B did
+  nothing). (#31)
+- **After updating, the first start builds the game code again, once** (only the changed parts: quick).
+- Also has everything in v1.3.14 below.
+
 ## v1.3.14 (2026-12-01)
 - **Japanese voice pack:** the game knows 20 voice languages, not the 15 the voice pack support looked for. Japanese
   (and Turkish, Polish, Portuguese (Portugal) and one more Chinese, "ztCN") voice packs are now found, used and
