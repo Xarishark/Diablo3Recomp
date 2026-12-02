@@ -292,6 +292,40 @@ static void enable_god(Cpu *c) {
 // 2.7.7 addresses = d3hack's 2.7.6 + 0x100 (functions checked: prologues and arguments as d3hack's prototypes).
 enum { F_GBENUM = 0x6cb880, F_GBPOOL = 0x6cbda0, F_COSTYPE = 0x4b1790, F_LEARN = 0x7c2d50, F_LEARNPET = 0x7c3050,
        GB_ITEMS = 2 };
+// (GitHub #38) The amiibo Portal item: the game only reads an amiibo through it (main+0x2c9bb0 checks the hero has
+// one, main+0x48ee90(player ACD id, actor SNO, &item id) -> -1 none), and heroes from some saves have none. With the
+// amiibo Portal setting on, a hero without one gets one in the bag: the actor SNO of "Amiibo_Portal_Device"
+// (main+0x748450(1, name): 0x74f6d) for the check, the item's GBID 0x91fc80b3 (read from a hero's own portal: handle
+// {2, GBID} at item ACD +0x38) for LootQuickCreateItem(GBHandle *, 1) (main+0x890b10, d3hack's 2.7.6 0x890a10) -> item
+// ACD id, then SACDInventoryPickupOrSpillOntoGround(player ACD *, item ACD *, 0, 0, 1) (main+0x490f90, as the cube's
+// recipes give their items). D3_NO_AMIIBO_GIFT=1: not.
+enum { F_SNO_OF = 0x748450, S_AMIIBO_PORTAL = 0xe6d9ff, F_FIND_ITEM = 0x48ee90, F_QUICK_ITEM = 0x890b10,
+       F_PICKUP = 0x490f90 };
+#define GBID_AMIIBO_PORTAL 0x91fc80b3u
+static void amiibo_portal_give(Cpu *c, uint32_t acd_id) {
+    if (!g_settings.d3_amiibo || getenv("D3_NO_AMIIBO_GIFT")) return;
+    uint32_t sno = (uint32_t)gcall3(c, F_SNO_OF, 1, MAIN + S_AMIIBO_PORTAL, 0);
+    if (sno == 0xffffffffu || !sno) { LOG("[d3mods] amiibo Portal: no actor Amiibo_Portal_Device\n"); return; }
+    static uint32_t found;
+    found = 0xffffffffu;
+    gcall3(c, F_FIND_ITEM, acd_id, sno, (uint64_t)(uintptr_t)&found);
+    if (found != 0xffffffffu) {
+        LOG("[d3mods] amiibo Portal: the hero has one (item %#x)\n", found);
+        return;
+    }
+    static uint32_t handle[2];
+    handle[0] = 2, handle[1] = GBID_AMIIBO_PORTAL;
+    uint32_t item = (uint32_t)gcall3(c, F_QUICK_ITEM, (uint64_t)(uintptr_t)handle, 1, 0);
+    uint64_t pacd = gcall3(c, F_ACDGET, acd_id, 0, 0), iacd = item == 0xffffffffu ? 0 : gcall3(c, F_ACDGET, item, 0, 0);
+    if (!pacd || !iacd) { LOG("[d3mods] amiibo Portal: could not make one (item %#x)\n", item); return; }
+    c->x[3] = 0, c->x[4] = 1;
+    gcall3(c, F_PICKUP, pacd, iacd, 0);
+    found = 0xffffffffu;
+    gcall3(c, F_FIND_ITEM, acd_id, sno, (uint64_t)(uintptr_t)&found);
+    LOG("[d3mods] amiibo Portal: the hero had none: one put in the bag (item %#x, %s)\n", item,
+        found != 0xffffffffu ? "found there now" : "NOT found after");
+}
+
 static void unlock_cosmetics(Cpu *c, uint32_t acd_id) {
     // (XPooledList<GBHandle>: head +0, tail +8, count +0x10, node allocator +0x18, constructed +0x20; a node is
     // {GBHandle {type, gbid}, prev, next})
@@ -423,14 +457,14 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
     case MAIN + F_INITWORLD:  // d3hack sInitializeWorld hook: after the world is set up, on the local server
         if (getenv("D3_TEST_RIFT_CLOSE")) g_test_thread = kernel_current_thread_id();  // (the server side: rift_close_test)
         if (getenv("D3_TEST_TOUR")) g_tour_thread = kernel_current_thread_id();  // (the server side: tour_step)
-        if (!(g_cheats & (D3C_GOD | D3C_DBGFLAGS | D3C_COSMETICS)) && !g_stash) return 0;
+        if (!(g_cheats & (D3C_GOD | D3C_DBGFLAGS | D3C_COSMETICS)) && !g_stash && !g_settings.d3_amiibo) return 0;
         call_orig(c, addr);
         if (gcall3(c, F_SRVLOCAL, 0, 0, 0) & 1 && !(gcall3(c, F_STARTUP, 0, 0, 0) & 1)) {
             if (g_cheats & D3C_DBGFLAGS) flags_are_fun();
             if (g_cheats & D3C_GOD) enable_god(c);
             if (g_stash) stash_grow(c);
-            if (g_cheats & D3C_COSMETICS) {  // (each player's hero once a session: the first world it is in)
-                static uint32_t done[16];
+            if (g_cheats & D3C_COSMETICS || g_settings.d3_amiibo) {  // (each player's hero once a session: the first
+                static uint32_t done[16];                               //  world it is in)
                 static int ndone;
                 uint64_t pl = gcall3(c, F_PLFIRST, 0, 0, 0);
                 for (int k = 0; pl && k < 16; k++, pl = gcall3(c, F_PLNEXT, pl, 0, 0)) {
@@ -440,7 +474,8 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
                     for (int i = 0; i < ndone; i++) seen |= done[i] == id;
                     if (seen || ndone >= 16) continue;
                     done[ndone++] = id;
-                    unlock_cosmetics(c, id);
+                    if (g_cheats & D3C_COSMETICS) unlock_cosmetics(c, id);
+                    if (g_settings.d3_amiibo) amiibo_portal_give(c, id);
                 }
             }
             static int n;

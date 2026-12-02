@@ -2,6 +2,14 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.16 (2026-12-02)
+- **amiibo Portal for every hero:** the game only takes an amiibo through the "amiibo Portal" item, and heroes from
+  some saves (for example ones brought over from a Switch) had none. Now a hero without one gets it in the bag (third
+  bag tab) when you start playing, as long as PC Settings > Mods > amiibo Portal isn't Off. Use it in town and the
+  Loot Goblin opens the portal to The Vault. (#38)
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.15 below.
+
 ## v1.3.15 (2026-12-01)
 - Mods: **Free Kanai's Cube** - Augment Ancient Item works with fewer than 3 gems again. Gems picked up with the
   Legendary Drops "Ancient" / "Primal" modes before v1.3.8 were marked as ancient themselves, so the cube took the gem
