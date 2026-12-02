@@ -905,6 +905,16 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
     else if (!b->dynamic && !(b->uploaded && h != b->data_hash)) b->sample_hash = tex_hash_sample(mem, total);
     if (b->uploaded && h == b->data_hash && !restyle) return;
     if (b->uploaded && h != b->data_hash) b->dynamic = true;
+    {   // (GitHub #39: skill prompts gone after changing skills - the prompt atlas's memory taking other contents, or the
+        // atlas arriving in a texture this upload doesn't patch, would show it; logged a few times)
+        static int nlog;
+        bool was = b->uploaded && b->data_hash == 0x450cd94995bd5c90ull && h != b->data_hash;
+        bool unpatched = h == 0x450cd94995bd5c90ull && t->format != 0x44;
+        if ((was || unpatched) && game_is_d3() && nlog++ < 8)
+            LOG("[texpatch] prompt atlas %s: %016llx, %ux%u format %#x, %u levels (frame %llu)\n",
+                was ? "memory now holds other contents" : "in a texture of another format", (unsigned long long)h,
+                t->width, t->height, t->format, t->layout.levels, (unsigned long long)frame);
+    }
     // new contents (the game reused the memory for another image, or the data arrived after the first check): which
     // known texture it is, if any, is decided again before this upload patches it
     if (!identified_now && h != b->data_hash) b->tp = texpatch_marker(t);
@@ -993,7 +1003,9 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
                 if (lv == 0) {
                     uint64_t t0_ = SDL_GetTicksNS();
                     texpatch_d3_buttons(lin, l.w, l.h, row, h);  // (h: its content hash)
-                    LOG("[texpatch] atlas level 0 took %llu ms\n", (unsigned long long)((SDL_GetTicksNS() - t0_) / 1000000));
+                    extern int g_d3_label_menu, g_d3_label_xbox, g_d3_label_kb;
+                    LOG("[texpatch] atlas level 0 took %llu ms (%s, %s)\n", (unsigned long long)((SDL_GetTicksNS() - t0_) / 1000000),
+                        g_d3_label_kb ? "keys" : g_d3_label_xbox ? "xbox" : "playstation", g_d3_label_menu ? "menus" : "play");
                 }
                 else {
                     uint64_t t0_ = SDL_GetTicksNS();

@@ -2,6 +2,14 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.17 (2026-12-02)
+- **PC Settings > Quit:** "Quit to Desktop" is back right under "Quit to Title Screen", and "Restart Game" is now last.
+  Restart Game had taken Quit to Desktop's old place, so quitting the usual way started the game again. (#39)
+- The log now notes which button prompt style the game's prompt pictures were drawn in, and when they stop being
+  redrawn (to track down skill buttons losing their prompts, #39).
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.16 below.
+
 ## v1.3.16 (2026-12-02)
 - **amiibo Portal for every hero:** the game only takes an amiibo through the "amiibo Portal" item, and heroes from
   some saves (for example ones brought over from a Switch) had none. Now a hero without one gets it in the bag (third

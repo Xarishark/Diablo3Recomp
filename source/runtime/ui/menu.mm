@@ -1120,8 +1120,10 @@ static void tab_quit(float scale, bool in_game) {
     if (!ask) {
         if (!in_game) opt_disable_next();  // (already on it)
         if (opt_action(d3 ? "Quit to Title Screen" : "Quit to Start Screen", "", in_game ? d1 : "You're on the start screen.")) ask = 1;
-        if (opt_action("Restart Game", "", d3r)) ask = 3;
+        // (Quit to Desktop second, Restart Game last: Restart Game sat where Quit to Desktop had been, and a player who
+        // quit the old way - Down, Cross, Cross - got the game started again; GitHub #39)
         if (opt_action("Quit to Desktop", "", d2)) ask = 2;
+        if (opt_action("Restart Game", "", d3r)) ask = 3;
     } else {
         const char *yes = ask == 1 ? (d3 ? "Yes, quit to Title Screen" : "Yes, quit to Start Screen")
                         : ask == 3 ? "Yes, restart the game" : "Yes, quit to Desktop";
