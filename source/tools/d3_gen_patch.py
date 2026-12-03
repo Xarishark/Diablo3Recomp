@@ -87,6 +87,9 @@ MOD_VARIANTS = {
     0x6a4b38: (0x340000c0, [0x14000006]),   # tmog ethereal: Crafting_GetTransmogSlot's "item has label 0x2f" (no
                                              #   transmog: ethereal items) -> the slot is worked out as for any item
                                              #   (GitHub #40)
+    0x6a5620: (0x372002a8, [0xd503201f]),   #   "can this item take this look": item data +0x21 bit 4 (no transmog: set on
+                                             #   ethereal items, e.g. Bartuc's Cut-Throat) -> not checked. Every caller
+                                             #   (the Mystic's lists, the server's apply) goes through here (GitHub #40)
     0x6a265c: (0xbc685928, [0x1e2e1008]),   # gem100: legendary gem upgrade chance -> 1.0
     0x349ba8: (0xbd406662, [(1, '{ union { uint32_t u; float f; } e = {LD32(c->x[19] + 0x64ull)}, '
                                 'd = {LD32(c->x[19] + 0x68ull)}; '

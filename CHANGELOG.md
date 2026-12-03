@@ -2,6 +2,16 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.22 (2026-12-03)
+- Mods: **Transmog Ethereal Items** now really works. Ethereal items carry a second "no transmog" mark that the
+  Mystic also checks, so their look list stayed empty. With the mod on, an ethereal weapon such as Bartuc's
+  Cut-Throat now lists looks at the Mystic and can take one. (#40)
+- **Skill button names on the Skills page** now match the HUD. With an Xbox or PlayStation controller, the ring of
+  skills named the triggers and bumpers the menu way (a skill on the right bumper showed "LT"), while the HUD named the
+  button that really uses it in play ("RB"). The ring now shows the button used in play too. (#44)
+- **After updating, the first start builds the game code again, once** (only the changed part: quick).
+- Also has everything in v1.3.21 below.
+
 ## v1.3.21 (2026-12-03)
 - **Linux / Steam Deck (Proton) with an Intel GPU:** the game now runs with the same graphics setup as on Intel GPUs on
   Windows, where the white patches over the ground never showed: game memory goes to the GPU in small pieces, the

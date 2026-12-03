@@ -1342,7 +1342,11 @@ int g_d3_label_menu, g_d3_label_xbox;
 // g_d3_label_kb: the keyboard's keys instead ("Button icons" Keyboard, or Auto while the keyboard is played with;
 // GitHub #20): each button picture becomes a key cap with the key bound to that Switch button (runtime/hle/bindings.c)
 int g_d3_label_kb;
-static const char *d3_label(const char *t) {
+// (GitHub #44) The bare letters (kind D3_PLAIN) always take the play layout: they name the button under each skill -
+// on the HUD and on the Skills page's ring - and a skill is used in play. A skill put on ZL said "LT" on the ring
+// (the menus' name) but "RB" on the HUD, the button that really uses it. The boxed shoulder buttons (tabs, prompt
+// bars) keep following the screen.
+static const char *d3_label(const char *t, int kind) {
     if (!t) return t;
     int sw = !strcmp(t, "L2") ? 0 : !strcmp(t, "L1") ? 1 : !strcmp(t, "R1") ? 2 : !strcmp(t, "R2") ? 3 : -1;  // (L R ZL ZR)
     if (sw < 0) return t;
@@ -1350,7 +1354,7 @@ static const char *d3_label(const char *t) {
         {{"L2", "L1", "R1", "R2"}, {"L1", "R1", "L2", "R2"}},  // PlayStation: play, menus
         {{"LT", "LB", "RB", "RT"}, {"LB", "RB", "LT", "RT"}},  // Xbox: play, menus
     };
-    return lab[g_d3_label_xbox ? 1 : 0][g_d3_label_menu ? 1 : 0][sw];
+    return lab[g_d3_label_xbox ? 1 : 0][g_d3_label_menu && kind != D3_PLAIN ? 1 : 0][sw];
 }
 // The face button symbols' colours: PlayStation (Cross blue, Circle red, Square pink, Triangle green) or Xbox (A green,
 // B red, X blue, Y yellow), by the symbol the cell stands for (D3_CROSS = the bottom button ... )
@@ -1817,7 +1821,7 @@ static void d3_buttons_draw(uint8_t *blocks, uint32_t w, uint32_t h, uint32_t ro
                 lx0 = mid - half; lx1 = mid + half;
             }
         }
-        d3_symbol(cv, k->sym, d3_label(k->text));
+        d3_symbol(cv, k->sym, d3_label(k->text, k->kind));
         int u0, v0, u1, v1;
         d3_ink(cv, &u0, &v0, &u1, &v1);
         // fit the ink into the label box, keeping its shape (centred)
@@ -1945,7 +1949,7 @@ void texpatch_d3_world_prompt(uint8_t *rgba, uint32_t w, uint32_t h, uint32_t ro
 // The cache files' version: was the build's date and time, so every new build drew the atlas again (~320 ms, at the
 // first button press and again as the first level loads - the tester's "dip" right after a load, 2026-11-15). Bump this when
 // what d3_buttons_draw / d3_cells / the colours make changes.
-#define D3_ATLAS_VERSION "d3 atlas 6 (d-pad icons)"
+#define D3_ATLAS_VERSION "d3 atlas 7 (plain = play)"
 typedef struct { char ver[32]; uint64_t in; uint32_t w, h, row, pad; } D3AtlasHdr;
 static struct { uint64_t in; size_t nb, nf; uint8_t *blocks, *full; } d3_mem[5];  // ([4]: the key caps)
 static pthread_mutex_t d3_mem_lock = PTHREAD_MUTEX_INITIALIZER;
