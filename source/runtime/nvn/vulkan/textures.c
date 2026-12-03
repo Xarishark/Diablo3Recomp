@@ -35,9 +35,12 @@ static VkFormat depth24_stencil8(void) {
         VkFormatFeatureFlags want = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                     VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
                                     VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
-        bool ok = (p.optimalTilingFeatures & want) == want && !(e && !atoi(e));
+        // (Intel under Wine / Proton: D32S8, as Intel on Windows, which shows the game right - GitHub #37)
+        bool wine_intel = plat_under_wine() && g_vk.props.vendorID == 0x8086 && !e;
+        bool ok = ((p.optimalTilingFeatures & want) == want && !(e && !atoi(e)) && !wine_intel) || (e && atoi(e) == 2);
         f = ok ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
-        LOG("[vk] depth24 stencil8: %s\n", ok ? "D24_UNORM_S8_UINT" : "D32_SFLOAT_S8_UINT");
+        LOG("[vk] depth24 stencil8: %s (D24S8 features %#x of %#x)\n", ok ? "D24_UNORM_S8_UINT" : "D32_SFLOAT_S8_UINT",
+            (unsigned)(p.optimalTilingFeatures & want), (unsigned)want);
     }
     return f;
 }

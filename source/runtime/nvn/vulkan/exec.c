@@ -3993,6 +3993,19 @@ void backend_guest_heap_prepare(void) {
 #endif
 }
 
+#ifdef _WIN32
+// (device.c, right after the device is made: backend_guest_heap_prepare runs on Linux only)
+void vk_wine_heap_policy(void) {
+    // Under Wine / Proton the host pointer import is a userptr import in the Linux driver too, and Wine's write watch
+    // changes the protection of the pages it tracks: as the Linux build, no page write tracking with such an import
+    // (GitHub #37: Intel on Proton, white patches over the ground; NVIDIA's driver pins the pages and keeps it).
+    if (plat_under_wine() && g_vk.host_import && !getenv("LARECOMP_VK_NO_GMEM") && g_vk.props.vendorID != 0x10DE) {
+        gmem_userptr = true;
+        plat_write_tracking_off("Wine / Proton: the guest heap is a userptr import in the Linux driver");
+    }
+}
+#endif
+
 static uint64_t gmem_tried;  // heap size the import was last attempted for (gmem_info imports / re-imports)
 
 static VkDescriptorBufferInfo gmem_info(void) {

@@ -28,6 +28,12 @@ bool plat_reset_guest(uint64_t lo, uint64_t hi);
 // reset for the range. Returns the count (max: maybe more), or -1 where there is no tracking (macOS, older Linux).
 // Page size: *page.
 int plat_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int max, uint64_t *page);
+// Running under Wine / Proton (the Windows build on Linux)? LARECOMP_WINE=1 / 0 pretends / denies (tests). Always
+// false outside Windows.
+bool plat_under_wine(void);
+#ifdef _WIN32
+void plat_write_tracking_off(const char *why);  // tracking off from now on (unless LARECOMP_WRITE_TRACKING=1)
+#endif
 #ifdef __linux__
 void plat_write_tracking_off(const char *why);  // tracking off from now on (unless LARECOMP_WRITE_TRACKING=1)
 // Tracking of [lo, hi) by mprotect + SIGSEGV instead (memory the kernel's can't watch: the heap as driver memory);

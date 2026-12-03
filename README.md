@@ -8,7 +8,11 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.20 (2026-12-03)
+## What's new in v1.3.21 (2026-12-03)
+- Linux / Proton with an Intel GPU: same graphics setup as Intel on Windows (white patches over the ground). (#37)
+- (v1.3.20) Everything below.
+
+### v1.3.20 (2026-12-03)
 - Closing the game (window, Quit to Desktop, Restart Game) saves first: no more lost artisan training. (#43)
 - Linux / Proton: the game code build no longer fails with "manifest_create Unexpected". (#37)
 - The first start after updating builds the changed part of the game code (quick).

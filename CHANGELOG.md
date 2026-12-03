@@ -2,6 +2,14 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.21 (2026-12-03)
+- **Linux / Steam Deck (Proton) with an Intel GPU:** the game now runs with the same graphics setup as on Intel GPUs on
+  Windows, where the white patches over the ground never showed: game memory goes to the GPU in small pieces, the
+  same depth format, and no page write tracking over memory the Linux driver imported (as the Linux build does).
+  Other GPUs under Proton (not NVIDIA) also skip that tracking now. (#37)
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.20 below.
+
 ## v1.3.20 (2026-12-03)
 - **Closing the game no longer loses progress.** The game saves when your hero enters a new area and when you quit to
   the main menu. Closing the window (or PC Settings > Quit to Desktop, Quit to Title Screen, Restart Game) ended it at

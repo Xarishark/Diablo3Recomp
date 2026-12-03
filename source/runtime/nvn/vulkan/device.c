@@ -94,6 +94,9 @@ static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     uint64_t lim = g_vk.props.limits.maxStorageBufferRange;
     if (lim && lim < HEAP_MAX) return true;  // (UHD 770 main pass: lazy 8.4 ms, 512 MB windows 8.5)
 #ifdef _WIN32
+    // Wine / Proton on Intel: chunks, as Intel on Windows (which shows the game right) - one buffer over the whole heap
+    // there drew white patches over the ground (GitHub #37: Mesa's Intel driver, which allows the one buffer)
+    if (plat_under_wine() && g_vk.props.vendorID == 0x8086) return true;
     // The Windows AMD integrated driver accepts one import of the whole heap (the probe writes both ends) and then
     // faults a shader read of it: device lost, as soon as a save loads. Chunks stay inside the pages it maps.
     if (g_vk.props.vendorID == 0x1002 && g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
@@ -564,6 +567,9 @@ static void create_device(void) {
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
+#ifdef _WIN32
+    { extern void vk_wine_heap_policy(void); vk_wine_heap_policy(); }  // (exec.c: Wine / Proton, GitHub #37)
+#endif
     if (g_vk.vids) {
         g_vk.set_vertex_input = (PFN_vkCmdSetVertexInputEXT)vkGetDeviceProcAddr(g_vk.dev, "vkCmdSetVertexInputEXT");
         if (!g_vk.set_vertex_input) g_vk.vids = false;
