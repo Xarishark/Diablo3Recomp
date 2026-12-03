@@ -2,6 +2,13 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.18 (2026-12-03)
+- Mods: **Fast Gem Upgrades** no longer leaves the skill buttons' A / X / Y / B / RB / RT letters dark after you change
+  a skill. The cheat sped up every menu animation, not only the gem upgrade, and animations longer than a second got
+  stuck halfway. Now they finish at once. (#41)
+- **After updating, the first start builds the game code again, once** (only the changed part: quick).
+- Also has everything in v1.3.17 below.
+
 ## v1.3.17 (2026-12-02)
 - **PC Settings > Quit:** "Quit to Desktop" is back right under "Quit to Title Screen", and "Restart Game" is now last.
   Restart Game had taken Quit to Desktop's old place, so quitting the usual way started the game again. (#39)

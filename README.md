@@ -8,9 +8,13 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.17 (2026-12-02)
+## What's new in v1.3.18 (2026-12-03)
+- Mods: Fast Gem Upgrades no longer leaves the skill buttons' letters dark after a skill change. (#41)
+- The first start after updating builds the changed part of the game code (quick).
+- (v1.3.17) Everything below.
+
+### v1.3.17 (2026-12-02)
 - PC Settings > Quit: "Quit to Desktop" is second again and "Restart Game" last (quitting started the game again). (#39)
-- No game code rebuild: updating is quick.
 - (v1.3.16) Everything below.
 
 ### v1.3.16 (2026-12-02)
