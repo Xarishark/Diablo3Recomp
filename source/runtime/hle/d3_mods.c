@@ -26,6 +26,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <SDL3/SDL.h>
+
 #include "../cpu.h"
 #include "../hle.h"
 #include "../paths.h"
@@ -338,6 +340,7 @@ enum { F_TMOG_UNLOCK = 0x87ff40 };
 // (Transmog Any Hand Look: the groups as the game has them, the item's "unidentified" check, "is this look learned")
 enum { F_TMOG_SLOT = 0x6a4b20, F_UNIDENTIFIED = 0x4f3cf0, F_TMOG_LEARNED = 0x6a51e0 };
 static __thread bool t_tmog_raw;
+static _Atomic unsigned g_save_jobs;  // save jobs the game queued (the hook at main+0x5de10)
 static void unlock_cosmetics(Cpu *c, uint32_t acd_id, uint64_t player) {
     // (XPooledList<GBHandle>: head +0, tail +8, count +0x10, node allocator +0x18, constructed +0x20; a node is
     // {GBHandle {type, gbid}, prev, next})
@@ -562,6 +565,25 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
         for (uint32_t i = 0; i < nc && i < 9 && k < 480; i++) k += snprintf(buf + k, sizeof buf - k, " %#x", LD32(m + 0x34 + 4 * i));
         *c = saved;
         LOG("[d3mods] cube transmute: %s%s\n", buf, cheat(D3C_CUBE) ? " (free cube)" : "");
+        return 0;
+    }
+    case 0x700005de10ull: {  // a job for the game's file-writer thread: count its save jobs (run main+0x5b6f0), which the
+        // save before quitting waits for (d3_save_before_quit). D3_LOG_SAVE_STACK=1: also who queued it (guest frames)
+        uint64_t job = c->x[0], vt = job ? LD64(job) : 0;
+        if (!vt || LD64(vt + 0x10) != 0x700005b6f0ull) return 0;
+        g_save_jobs++;
+        if (getenv("D3_LOG_SAVE_STACK")) {
+            extern uint64_t kernel_current_thread_id(void);
+            LOG("[save] save job queued by thread %llu, lr %llx\n", (unsigned long long)kernel_current_thread_id(),
+                (unsigned long long)c->x[30]);
+            uint64_t fp = c->x[29];
+            for (int i = 0; i < 16 && fp >= 0x7300000000ull && !(fp & 15); i++) {
+                LOG("[save]   frame %d: lr %llx\n", i, (unsigned long long)LD64(fp + 8));
+                uint64_t up = LD64(fp);
+                if (up <= fp) break;
+                fp = up;
+            }
+        }
         return 0;
     }
     case 0x70006a2a20ull:  // the transmute's recipe match (D3_MODS_LOG: its answer, only the call from main+0x881b34)
@@ -1797,8 +1819,69 @@ static void amiibo_cooldown(void) {
     logged = true;
 }
 
+// Save before quitting (GitHub #43: "the Blacksmith and the Mystic are back at level 1 every time"). The game saves the
+// account (artisans, stash), profile and hero when the hero enters a new area and when the player quits to the main
+// menu - not on a timer: closing the window (or PC Settings' Quit to Desktop / Restart Game) ended the game at once,
+// and everything since the last new area was lost. Now the quit first asks the game for the save its own Quit makes
+// (main+0x221570: main+0x4afb0(player, 0x40000) - the account, profile and hero, as a save job for its file-writer
+// thread), on the game's main thread (d3_mods_pump), and waits (at most ~10 s) for that save to be committed.
+// PC Settings' Quit to Title Screen too (runtime/ui/menu.mm, before the reboot).
+enum { F_SAVE_PLAYER = 0x04afb0, F_PLAYER_BY_INDEX = 0x520360, SAVE_ON_QUIT = 0x40000 };
+static _Atomic int g_quit_save;  // 1: asked (the window's thread), 2: done (the game's main thread)
+static void quit_save_pump(Cpu *c) {
+    // D3_TEST_QUIT_AT=<frame>: close the window then (hidden test runs have none to close). <frame>:restart: as the
+    // settings menu's Restart Game (the new copy closes itself at its frame 1500)
+    static long test_at = -1;
+    if (test_at < 0) test_at = getenv("D3_TEST_QUIT_AT") ? atol(getenv("D3_TEST_QUIT_AT")) : 0;
+    extern uint64_t renderer_present_count(void);
+    if (test_at > 0 && (long)renderer_present_count() >= test_at) {
+        test_at = 0;
+        bool restart = strstr(getenv("D3_TEST_QUIT_AT"), ":restart") != NULL;
+        LOG("[quit] test: %s\n", restart ? "Restart Game" : "closing the window");
+        if (restart) {
+            extern void rt_restart_on_quit(void);
+            SDL_setenv_unsafe("D3_TEST_QUIT_AT", "1500", 1);
+            rt_restart_on_quit();
+        }
+        SDL_Event q;
+        SDL_zero(q);
+        q.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&q);
+    }
+    if (atomic_load(&g_quit_save) != 1) return;
+    static Cpu saved;
+    saved = *c;
+    for (uint32_t i = 0; i < 4; i++)  // (the local players; main+0x520360: the player with that index, or none)
+        if (gcall3(c, F_PLAYER_BY_INDEX, i, 0, 0)) gcall3(c, F_SAVE_PLAYER, i, SAVE_ON_QUIT, 0);
+    *c = saved;
+    atomic_store(&g_quit_save, 2);
+}
+void d3_save_before_quit(void) {
+    if (!game_is_d3() || getenv("D3_NO_QUIT_SAVE")) return;
+    static _Atomic bool busy;
+    if (atomic_exchange(&busy, true)) return;
+    extern unsigned fs_save_commits(void);  // services/fs.c
+    unsigned jobs0 = g_save_jobs, commits0 = fs_save_commits();
+    uint64_t t0 = SDL_GetTicks();
+    atomic_store(&g_quit_save, 1);
+    while (atomic_load(&g_quit_save) != 2 && SDL_GetTicks() - t0 < 2000) { SDL_PumpEvents(); SDL_Delay(5); }
+    if (atomic_exchange(&g_quit_save, 0) != 2) {
+        LOG("[quit] the game did not answer: quitting without saving\n");
+        atomic_store(&busy, false);
+        return;
+    }
+    unsigned jobs = g_save_jobs - jobs0;
+    if (!jobs) { LOG("[quit] nothing to save (not in a game)\n"); atomic_store(&busy, false); return; }
+    while (fs_save_commits() - commits0 < jobs && SDL_GetTicks() - t0 < 10000) { SDL_PumpEvents(); SDL_Delay(5); }
+    unsigned done = fs_save_commits() - commits0;
+    LOG("[quit] saved the game first: %u of %u save%s written in %llu ms\n", done < jobs ? done : jobs, jobs,
+        jobs == 1 ? "" : "s", (unsigned long long)(SDL_GetTicks() - t0));
+    atomic_store(&busy, false);
+}
+
 void d3_mods_pump(Cpu *c) {
     init();
+    quit_save_pump(c);
     d3_mem_watch();
     if (g_cheats & D3C_AMIIBO) amiibo_cooldown();
     if (!g_season && !g_buffs && !g_cr) return;

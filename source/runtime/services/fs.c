@@ -1,6 +1,7 @@
 // fsp-srv: RomFS as a raw storage image, save data and SD card backed by host directories.
 #include <SDL3/SDL_timer.h>
 #include <dirent.h>
+#include <stdatomic.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -872,6 +873,8 @@ static void drop_slot(const char *path) {
 }
 // Commit always succeeds for the game (see save_failed). A save that failed is dropped whole. If only the sidecar's
 // rename failed (the data is already replaced), its working copy stays for the next mount to finish the pair.
+static _Atomic unsigned g_commits;
+unsigned fs_save_commits(void) { return g_commits; }  // (Diablo III's save before quitting waits for its commit: d3_mods.c)
 static void commit(HostFs *fs) {
     extern void pace_hitch(const char *why);  // nvn/pace.c
     if (fs->npending) pace_hitch("a save commit");
@@ -893,6 +896,7 @@ static void commit(HostFs *fs) {
         } else LOG("[save] committed %s\n", path);
     }
     fs->npending = 0;
+    g_commits++;
 }
 // Recover pairs before dropping abandoned working copies: deleting the data copy first would make an
 // uncommitted sidecar look committed. No format change: existing .flagsx files still contain just flag bytes.

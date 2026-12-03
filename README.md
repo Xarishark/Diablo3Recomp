@@ -8,7 +8,13 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.19 (2026-12-03)
+## What's new in v1.3.20 (2026-12-03)
+- Closing the game (window, Quit to Desktop, Restart Game) saves first: no more lost artisan training. (#43)
+- Linux / Proton: the game code build no longer fails with "manifest_create Unexpected". (#37)
+- The first start after updating builds the changed part of the game code (quick).
+- (v1.3.19) Everything below.
+
+### v1.3.19 (2026-12-03)
 - Mods: Transmog Any Hand Look (a shield can look like a sword) and Transmog Ethereal Items. (#40)
 - Mods: Unlock All Cosmetics also learns every transmog look.
 - The first start after updating builds the changed part of the game code (quick).

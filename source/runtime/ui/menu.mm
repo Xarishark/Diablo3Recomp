@@ -1095,7 +1095,8 @@ static void tab_audio(void) {
 
 // Quit: back to the start screen (in game: the game reboots to it) or out to the desktop. Each asks first (progress
 // since the last save is lost); B / Esc or Cancel backs out.
-extern "C" void rt_request_reboot(int kind);  // runtime/main.c (RT_REBOOT_TITLE = 2: the start screen)
+extern "C" void rt_request_reboot(int kind);
+extern "C" void d3_save_before_quit(void);  // runtime/hle/d3_mods.c  // runtime/main.c (RT_REBOOT_TITLE = 2: the start screen)
 extern "C" void rt_restart_on_quit(void);     // runtime/main.c (quitting starts a new copy: Restart Game, Restart Now)
 void opt_focus_first_next(void);  // option_rows.mm
 // (Circle / Esc on "Yes / Cancel" goes back to the two choices; it closed the whole menu too - the tester 2026-11-17)
@@ -1106,9 +1107,9 @@ static void tab_quit(float scale, bool in_game) {
     int ask_was = ask;
     if (ask && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
         ask = 0, g_quit_took_back = true, ui_sound(UI_SND_CLOSE);  // (the back click)
-    const char *lost = in_game ? "\n\nProgress since your last save is lost." : "";
+    bool d3 = game_is_d3();  // (Diablo III: saved first, as its own Quit does - d3_save_before_quit, GitHub #43)
+    const char *lost = in_game && !d3 ? "\n\nProgress since your last save is lost." : "";
     char d1[200], d2[200], d3r[260];
-    bool d3 = game_is_d3();
     snprintf(d1, sizeof d1, d3 ? "Restarts the game at its title screen.%s" : "Leaves the game and goes back to the LAS Recomp start screen.%s", lost);
     snprintf(d2, sizeof d2, d3 ? "Closes the game.%s" : "Closes LAS Recomp.%s", lost);
     // (the tester 2026-11-27: "add a restart button in the quit section" - the program itself closes and starts again, so the
@@ -1130,6 +1131,7 @@ static void tab_quit(float scale, bool in_game) {
         if (opt_action(yes, "", ask == 1 ? d1 : ask == 3 ? d3r : d2)) {
             settings_save();
             if (ask == 1) {
+                if (d3) d3_save_before_quit();
                 rt_request_reboot(d3 ? 1 : 2);  // (RT_REBOOT_GAME: boot again at once; RT_REBOOT_TITLE: the start screen)
                 set_open(false);
             } else {
@@ -1157,8 +1159,10 @@ static void restart_prompt(float scale) {
     opt_begin("##restart", scale);
     opt_section("Restart Needed");
     if (opt_action("Restart Now", "",
-                   "Some of your changes only take effect when the game starts. Closes the game and starts it again "
-                   "with them.\n\nProgress since your last save is lost.")) {
+                   game_is_d3() ? "Some of your changes only take effect when the game starts. Closes the game and "
+                                  "starts it again with them."
+                                : "Some of your changes only take effect when the game starts. Closes the game and "
+                                  "starts it again with them.\n\nProgress since your last save is lost.")) {
         settings_save();
         rt_restart_on_quit();
         LOG("[menu] restart now\n");

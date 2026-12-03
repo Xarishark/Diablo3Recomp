@@ -48,6 +48,7 @@ MOD_ENTRIES = [
     0x96b4c0,  # Dark Alchemy node cost taken on the server (altars need no ingredients, GitHub #22)
     0x419ec0,  # the console HUD's buff bar: add / refresh one buff's box (no box for buffs without icon art, GitHub #31)
     0x961510,  # the server handles the client's messages: D3_TEST_TOUR's waypoint stops (crash hunt, a test only)
+    0x05de10,  # the game's file-writer jobs: count its saves (the save before quitting waits for them, GitHub #43)
     0x6a2a20,  # the transmute's recipe match (D3_MODS_LOG: its answer, GitHub #31)
     0x882340,  # the transmute's recipe run (D3_MODS_LOG: its answer and error code, GitHub #31)
     0x6a4b20,  # Crafting_GetTransmogSlot(GBID) (transmog any hand look, GitHub #40)

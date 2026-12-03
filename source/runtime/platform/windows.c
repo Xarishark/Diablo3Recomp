@@ -632,6 +632,19 @@ void plat_exec(char *const argv[]) {
         ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
     }
     if (!ok) return;
+    // The new copy is ended with this one: whoever stops this process (a launcher, Steam's Stop, Task Manager, a test
+    // script) stops the game too. Before, killing it left the started copy running on its own, invisible when hidden.
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {0};
+        // (breakaway allowed: Restart Game's new copy, plat_spawn_self, leaves the job so it outlives this one)
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) ||
+            !AssignProcessToJobObject(job, pi.hProcess)) {
+            CloseHandle(job);  // (never closed otherwise: it closes, and ends the copy, when this process exits)
+            job = NULL;
+        }
+    }
     CloseHandle(pi.hThread);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
@@ -646,7 +659,11 @@ bool plat_spawn_self(void) {
     STARTUPINFOW si = {.cb = sizeof si};
     PROCESS_INFORMATION pi;
     _putenv_s("LASRECOMP_LOG_FILE", "");
-    if (!CreateProcessW(NULL, GetCommandLineW(), NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return false;
+    // (out of plat_exec's job if this copy is in it, so the new copy isn't ended with the old one; a job that doesn't
+    // allow that - a launcher's own - refuses the flag: then as before)
+    if (!CreateProcessW(NULL, GetCommandLineW(), NULL, NULL, FALSE, CREATE_BREAKAWAY_FROM_JOB, NULL, NULL, &si, &pi) &&
+        !CreateProcessW(NULL, GetCommandLineW(), NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return false;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;

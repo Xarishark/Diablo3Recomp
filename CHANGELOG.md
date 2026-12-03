@@ -2,6 +2,18 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.20 (2026-12-03)
+- **Closing the game no longer loses progress.** The game saves when your hero enters a new area and when you quit to
+  the main menu. Closing the window (or PC Settings > Quit to Desktop, Quit to Title Screen, Restart Game) ended it at
+  once, so anything since the last new area was lost, like training the Blacksmith or the Mystic. Now the game first
+  saves, the same way its own Quit does (takes a moment). (#43)
+- **Linux / Steam Deck (Proton):** building the game code no longer stops with "manifest_create Unexpected" on some
+  Proton versions. Under Wine / Proton the build now skips the zig compiler's cache step that fails there. (#37)
+- If the game started itself a second time at start (rare), closing it now closes that copy too, instead of leaving it
+  running in the background.
+- **After updating, the first start builds the game code again, once** (only the changed part: quick).
+- Also has everything in v1.3.19 below.
+
 ## v1.3.19 (2026-12-03)
 - Mods: **Transmog Any Hand Look** - everything held in the hands (one- and two-handed weapons, shields, off-hands,
   quivers) shares one pool of looks at the Mystic: a shield can look like a sword, a dagger like an axe. (#40)

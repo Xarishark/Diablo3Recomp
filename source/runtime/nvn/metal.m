@@ -1637,7 +1637,7 @@ int ui_run(void) {
         SDL_Event e;
         while (SDL_WaitEventTimeout(&e, 16)) {
             input_rumble_poll();
-            if (e.type == SDL_EVENT_QUIT) { input_rumble_stop(); input_led_stop(); LOG("window closed\n"); backend_quit(); extern void rt_quit_exit(void); rt_quit_exit(); }
+            if (e.type == SDL_EVENT_QUIT) { input_rumble_stop(); input_led_stop(); extern void d3_save_before_quit(void); d3_save_before_quit(); LOG("window closed\n"); backend_quit(); extern void rt_quit_exit(void); rt_quit_exit(); }
             if (input_user_blocked(&e)) continue;  // scripted test runs: the real keyboard / mouse / pads do nothing
             input_cursor_event(&e);
             if (menu_handle_event(&e)) continue;

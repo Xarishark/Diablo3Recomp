@@ -8,7 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <signal.h>
 #endif
 
@@ -124,6 +126,7 @@ typedef struct {
     char gen[1100], gen_script[1100];  // generator: lasgen, or (source checkout) the venv's python + tools/gen.py
     char cc[1100];                     // compiler: zig (as `zig cc`), or LARECOMP_CC / clang
     bool zig;
+    bool zig_clang;  // zig's clang without `zig cc` (Wine / Proton: zig cc's cache fails there - see zig_clang_wanted)
     char inc[1100], entry[1100], hle[1100];  // headers the game code includes, tools/gamelib_entry.c, HLE names
 #ifdef _WIN32
     char implib[1100];  // the .exe's import library (the runtime functions the game code calls)
@@ -135,6 +138,21 @@ static bool file_exists(const char *p) {
     struct stat st;
     return stat(p, &st) == 0;
 }
+
+#ifdef _WIN32
+// Under Wine / Proton (Linux), `zig cc` failed on some versions before compiling anything: "error: unable to build C
+// object: manifest_create Unexpected" (GitHub #37) - its cache creates and locks a manifest file for every object in a
+// way those Wine versions don't support. The objects don't need that cache (the game build keeps its own), so there
+// the game code is compiled by zig's clang directly (`zig clang`, the flags `zig cc` would add: the Windows target and
+// zig's own headers) and linked by `zig lld-link` with the runtime built ahead of time (as always): no zig cache at all.
+// LARECOMP_ZIG_CLANG=1 / 0: always / never (tests on Windows).
+static bool zig_clang_wanted(void) {
+    const char *e = getenv("LARECOMP_ZIG_CLANG");
+    if (e && *e) return *e != '0';
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version") != NULL;
+}
+#endif
 
 static bool find_tools(Tools *t) {
     memset(t, 0, sizeof *t);
@@ -167,6 +185,7 @@ static bool find_tools(Tools *t) {
         if (s) *s = 0;
         else t->zig_rt[0] = 0;
     }
+    t->zig_clang = t->zig && t->zig_rt[0] && zig_clang_wanted();
 #endif
     return true;
 }
@@ -188,6 +207,23 @@ bool gamebuild_available(void) {
 
 static void compiler(Args *a, const Tools *t) {
     add(a, t->cc);
+    if (t->zig_clang) {  // (as `zig cc -###` runs clang for this target; zig's slim lib has these two header folders)
+        static char inc[2][1200];
+        char dir[1100];
+        snprintf(dir, sizeof dir, "%s", t->cc);
+        char *s = strrchr(dir, '/'), *b = strrchr(dir, '\\');
+        if (b > s) s = b;
+        if (s) *s = 0;
+        snprintf(inc[0], sizeof inc[0], "%s" SEP "lib" SEP "include", dir);
+        snprintf(inc[1], sizeof inc[1], "%s" SEP "lib" SEP "libc" SEP "include" SEP "any-windows-any", dir);
+        static const char *const fixed[] = {"clang", "-target", "x86_64-unknown-windows-gnu", "-nostdinc",
+                                            "-D__MSVCRT_VERSION__=0xE00", "-D_WIN32_WINNT=0x0a00", "-D__CRT__NO_INLINE",
+                                            "-DNDEBUG", "-fno-use-cxa-atexit", "-fno-omit-frame-pointer"};
+        for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) add(a, fixed[i]);
+        add(a, "-isystem"), add(a, inc[0]);
+        add(a, "-isystem"), add(a, inc[1]);
+        return;
+    }
     if (t->zig) add(a, "cc");
     if (t->zig && ZIG_TARGET[0]) add(a, "-target"), add(a, ZIG_TARGET);
 }
@@ -304,7 +340,7 @@ static void add_cflags(Args *a, const Tools *t) {
     char buf[1024];
     snprintf(buf, sizeof buf, "%s", GAMELIB_CFLAGS);
     for (char *f = strtok(buf, " "); f; f = strtok(NULL, " ")) {
-        if (t->zig && !strncmp(f, "-march=", 7)) {
+        if (t->zig && !t->zig_clang && !strncmp(f, "-march=", 7)) {  // (clang itself takes clang's names)
             char cpu[128];
             snprintf(cpu, sizeof cpu, "-mcpu=%s", f + 7);
             for (char *c = cpu + 6; *c; c++) if (*c == '-') *c = '_';
@@ -398,7 +434,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
 #endif
     }
     LOG("[gamebuild] generator %s%s%s, compiler %s%s, %d jobs\n", t.gen, t.gen_script[0] ? " " : "", t.gen_script,
-        t.cc, t.zig ? " cc" : "", o->jobs);
+        t.cc, t.zig_clang ? " clang (Wine: without zig cc's cache)" : t.zig ? " cc" : "", o->jobs);
 
     // 1. the generator, both modules at once; their finished files are compiled while it goes on
     Gen gens[2] = {{.name = "main"}, {.name = "sdk"}};

@@ -1537,6 +1537,8 @@ int ui_run(void) {
             if (e.type == SDL_EVENT_QUIT) {
                 input_rumble_stop();
                 input_led_stop();
+                extern void d3_save_before_quit(void);  // (Diablo III: the save its own Quit makes, first - GitHub #43)
+                d3_save_before_quit();
                 LOG("window closed\n");
                 backend_quit();  // (before exit(): see there)
                 extern void rt_quit_exit(void);  // (runtime/main.c: exit, or "Restart Now" - a new copy first)
