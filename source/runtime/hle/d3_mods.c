@@ -111,8 +111,8 @@ static const struct { const char *label, *desc; } k_cheats[D3_CHEAT_COUNT] = {
                                "challenge_rifts folder (see the README)."},
     {"No Rift Close Timer", "A rift closes as soon as you turn it in at Orek, without the 30-second wait. "
                             "Pick up your loot first."},
-    {"Unlock All Cosmetics", "Every wing, pet, pennant and portrait frame is learned when you enter a game. They stay "
-                             "learned on your account, also after this is turned off."},
+    {"Unlock All Cosmetics", "Every wing, pet, pennant, portrait frame and transmog look is learned when you enter a "
+                             "game. They stay learned on your account, also after this is turned off."},
     {"Unlimited Challenge Rift Rewards", "Every Challenge Rift you beat in time earns its reward cache, not only the "
                                          "first one each week. Needs Challenge Rift Offline."},
     {"Keep Heroes Across Seasons", "Seasonal heroes of an earlier season play on as seasonal heroes of the Offline "
@@ -124,6 +124,11 @@ static const struct { const char *label, *desc; } k_cheats[D3_CHEAT_COUNT] = {
                              "need repair. Items that are already damaged stay as they are until repaired."},
     {"Altars Need No Ingredients", "Altar of Rites nodes unlock without their materials or items, and nothing is "
                                    "taken (an item you offer anyway is kept)."},
+    {"Transmog Ethereal Items", "Ethereal items can take other looks at the Mystic, and their looks can be used on "
+                                "other items, like any legendary."},
+    {"Transmog Any Hand Look", "Everything held in the hands - one-handed and two-handed weapons, shields, off-hands, "
+                               "quivers - shares one pool of looks at the Mystic: a shield can look like a sword, a "
+                               "dagger like an axe."},
 };
 const char *d3_cheat_info(int i, const char **desc) {
     if (i < 0 || i >= D3_CHEAT_COUNT) return "";
@@ -140,6 +145,7 @@ static const struct { uint32_t off, word, cheat; } k_sites[] = {
     {0x236d30, 0x52800008, D3C_CRAFT},
     {0x8819d4, 0xf9005bfa, D3C_CUBE}, {0x235840, 0xb900451f, D3C_CUBE},
     {0x2350c0, 0xd503201f, D3C_CUBE}, {0x6a2b9c, 0xf100075f, D3C_CUBE}, {0x882d0c, 1, D3C_CUBE},
+    {0x6a4b38, 0x14000006, D3C_TMOG_ETHEREAL},
     {0x6a265c, 0x1e2e1008, D3C_GEM100}, {0x349ba8, 1, D3C_GEMFAST}, {0x7dfa58, 1, D3C_GEM150},
     {0x47ad7c, 0xd503201f, D3C_RESOURCE}, {0x844ce4, 0x52807ce3, D3C_ORBS}, {0x4fbae4, 0x14000017, D3C_LEGENDARY},
     {0x97f65c, 0x528f78e9, D3C_EASYKILL}, {0x97f660, 0x72abb289, D3C_EASYKILL}, {0x0bb550, 0x52801fe9, D3C_REDDMG},
@@ -326,7 +332,13 @@ static void amiibo_portal_give(Cpu *c, uint32_t acd_id) {
         found != 0xffffffffu ? "found there now" : "NOT found after");
 }
 
-static void unlock_cosmetics(Cpu *c, uint32_t acd_id) {
+// (GitHub #40) transmog looks too: SItemCrafting_TryUnlockTransmog(GBID, Player *, must be in inventory, send update)
+// main+0x87ff40 (d3hack's 2.7.6 0x87fe40; its UnlockAll does the same for every item)
+enum { F_TMOG_UNLOCK = 0x87ff40 };
+// (Transmog Any Hand Look: the groups as the game has them, the item's "unidentified" check, "is this look learned")
+enum { F_TMOG_SLOT = 0x6a4b20, F_UNIDENTIFIED = 0x4f3cf0, F_TMOG_LEARNED = 0x6a51e0 };
+static __thread bool t_tmog_raw;
+static void unlock_cosmetics(Cpu *c, uint32_t acd_id, uint64_t player) {
     // (XPooledList<GBHandle>: head +0, tail +8, count +0x10, node allocator +0x18, constructed +0x20; a node is
     // {GBHandle {type, gbid}, prev, next})
     static uint64_t list[5];
@@ -334,10 +346,14 @@ static void unlock_cosmetics(Cpu *c, uint32_t acd_id) {
     list[3] = gcall3(c, F_GBPOOL, 0, 0, 0);
     list[4] = 1;
     gcall3(c, F_GBENUM, GB_ITEMS, (uint64_t)(uintptr_t)list, 0);
-    int n = 0, learned[5] = {0};
+    int n = 0, learned[5] = {0}, tmogs = 0;
     for (uint64_t node = list[0]; node && n < 100000; node = LD64(node + 0x10), n++) {
         if (LD32(node) != GB_ITEMS) break;
         uint32_t gbid = LD32(node + 4);
+        if (player) {
+            c->x[3] = 1;
+            if ((uint32_t)gcall3(c, F_TMOG_UNLOCK, gbid, player, 0) & 1) tmogs++;
+        }
         uint32_t type = (uint32_t)gcall3(c, F_COSTYPE, gbid, 0, 0);
         if (type == 0 || type > 4) continue;
         uint32_t ok;
@@ -345,8 +361,8 @@ static void unlock_cosmetics(Cpu *c, uint32_t acd_id) {
         else { c->x[3] = 0; ok = (uint32_t)gcall3(c, F_LEARN, acd_id, gbid, type); }
         if (ok & 1) learned[type]++;
     }
-    LOG("[d3mods] cosmetics: %d items looked at, newly learned: %d wings, %d pennants, %d pets, %d portrait frames\n", n,
-        learned[1], learned[2], learned[3], learned[4]);
+    LOG("[d3mods] cosmetics: %d items looked at, newly learned: %d wings, %d pennants, %d pets, %d portrait frames, "
+        "%d transmog looks\n", n, learned[1], learned[2], learned[3], learned[4], tmogs);
 }
 static int cr_hook(Cpu *c, uint64_t addr);
 enum { PL_LAST_CR_REWARD = 0x98 };  // (Player: the challenge number of the last Challenge Rift reward)
@@ -474,7 +490,7 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
                     for (int i = 0; i < ndone; i++) seen |= done[i] == id;
                     if (seen || ndone >= 16) continue;
                     done[ndone++] = id;
-                    if (g_cheats & D3C_COSMETICS) unlock_cosmetics(c, id);
+                    if (g_cheats & D3C_COSMETICS) unlock_cosmetics(c, id, pl);
                     if (g_settings.d3_amiibo) amiibo_portal_give(c, id);
                 }
             }
@@ -553,6 +569,46 @@ int d3_mods_fn(Cpu *c, uint64_t addr) {
         call_orig(c, addr);
         LOG("[d3mods] cube transmute: recipe match %s\n", (uint32_t)c->x[0] ? "found" : "NONE");
         return 1;
+    case 0x70006a4b20ull: {  // Crafting_GetTransmogSlot(GBID): the transmog group of an item, -1 none. The Mystic offers
+        // a look for an item only from its own group (main+0x6a4f34 and the UI): 3 the main hand (one- and two-handed
+        // weapons), 4 the off hand (shields, orbs, quivers...), 0x12 off-hand weapons. Transmog Any Hand Look (GitHub
+        // #40): all three are one group. (Transmog Ethereal Items is the variant at main+0x6a4b38: label 0x2f.)
+        bool hands = cheat(D3C_TMOG_HANDS) && !t_tmog_raw, logit = getenv("D3_MODS_LOG") != NULL;
+        if (!hands && !logit) return 0;
+        uint32_t gbid = (uint32_t)c->x[0];
+        uint64_t lr = c->x[30];
+        call_orig(c, addr);
+        int32_t slot = (int32_t)c->x[0], to = slot;
+        if (hands && (slot == 3 || slot == 4 || slot == 0x12)) to = 3;
+        c->x[0] = (uint32_t)to;
+        if (logit) {  // (the Mystic's look list, main+0x2493e0, asks for every item in the game)
+            static int n, ui;
+            bool in_list = lr >= 0x70002493e0ull && lr < 0x7000249700ull;
+            if (in_list ? ui++ < 20 : n++ < 20)
+                LOG("[d3mods] transmog group of item %#x: %d%s%s\n", gbid, slot, to != slot ? " -> 3 (any hand look)" : "",
+                    in_list ? " (Mystic's look list)" : "");
+        }
+        return 1;
+    }
+    case 0x70006a5580ull: {  // "can this item take this look" (item ACD *, look GBID, player, must be unlocked, ?): after
+        // equal groups it has its own rules per group - main hand: one- / two-handed and weapon labels (0x34, 0x5c,
+        // 0x1a, 0x86) must match; off hand: the same grip (0x10081). Transmog Any Hand Look (GitHub #40): any look of a
+        // hand item fits any hand item (still learned, and the item identified).
+        if (!cheat(D3C_TMOG_HANDS)) return 0;
+        uint64_t item = c->x[0], player = c->x[2];
+        uint32_t look = (uint32_t)c->x[1], unlocked_only = (uint32_t)c->x[3];
+        call_orig(c, addr);
+        if ((uint32_t)c->x[0] || look == 0xffffffffu || !item) return 1;
+        t_tmog_raw = true;
+        int32_t si = (int32_t)gcall3(c, F_TMOG_SLOT, LD32(item + 0x3c), 0, 0), sl = (int32_t)gcall3(c, F_TMOG_SLOT, look, 0, 0);
+        t_tmog_raw = false;
+        bool hi = si == 3 || si == 4 || si == 0x12, hl = sl == 3 || sl == 4 || sl == 0x12;
+        uint32_t ok = 0;
+        if (hi && hl && !((uint32_t)gcall3(c, F_UNIDENTIFIED, item, 0, 0) & 1))
+            ok = !unlocked_only || ((uint32_t)gcall3(c, F_TMOG_LEARNED, look, player, 0) & 1);
+        c->x[0] = ok;
+        return 1;
+    }
     case 0x7000882340ull: {  // the transmute's recipe run: its answer and error code (with free cube or D3_MODS_LOG).
         // (x2 = the recipe kind: 13 Augment Ancient, which sorts its items through main+0x4f5a50 Ancient_Rank > 0 -
         // see k_sites 0x882d0c)
@@ -1357,9 +1413,12 @@ static void tour_cube(Cpu *c, uint32_t acd, uint64_t rows, uint32_t n, int ow) {
         return;
     }
     static uint64_t it[2];
-    static const char *const names[] = {"Kanais_Cube", "KanaiCube_Stand", "P3_ZoltunKulle_Cube"};
+    static const char *names[4] = {"Kanais_Cube", "KanaiCube_Stand", "P3_ZoltunKulle_Cube", NULL};
+    const char *other = getenv("D3_TOUR_ACTOR");  // (another actor of the Act III town instead, e.g. the Mystic: no
+    if (other) names[0] = other, names[1] = names[2] = NULL;  //  materials change)
     uint64_t cube = 0;
     for (int ni = 0; ni < 3 && !cube; ni++) {
+        if (!names[ni]) continue;
         uint32_t sno = (uint32_t)gcall3(c, F_SNO_BY_NAME, 1, (uint64_t)(uintptr_t)names[ni], 0);
         it[0] = 0xffff, it[1] = 0;
         for (int k = 0; k < 0x10000 && sno != 0xffffffffu; k++) {
@@ -1381,7 +1440,7 @@ static void tour_cube(Cpu *c, uint32_t acd, uint64_t rows, uint32_t n, int ow) {
     }
     char buf[400];
     int len = 0;
-    for (uint32_t t = 3; t <= 12; t++) {  // (the crafting materials, Death's Breath, Forgotten Souls, act materials)
+    for (uint32_t t = 3; t <= 12 && !other; t++) {  // (the crafting materials, Death's Breath, Forgotten Souls, ...)
         int64_t have = (int64_t)gcall3(c, F_CURRENCY_GET, pacd, t, 0);
         if (have <= 0) continue;
         c->x[3] = 12, c->x[4] = 1;

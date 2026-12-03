@@ -8,9 +8,14 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.18 (2026-12-03)
-- Mods: Fast Gem Upgrades no longer leaves the skill buttons' letters dark after a skill change. (#41)
+## What's new in v1.3.19 (2026-12-03)
+- Mods: Transmog Any Hand Look (a shield can look like a sword) and Transmog Ethereal Items. (#40)
+- Mods: Unlock All Cosmetics also learns every transmog look.
 - The first start after updating builds the changed part of the game code (quick).
+- (v1.3.18) Everything below.
+
+### v1.3.18 (2026-12-03)
+- Mods: Fast Gem Upgrades no longer leaves the skill buttons' letters dark after a skill change. (#41)
 - (v1.3.17) Everything below.
 
 ### v1.3.17 (2026-12-02)

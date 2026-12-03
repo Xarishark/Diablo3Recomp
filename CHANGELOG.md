@@ -2,6 +2,15 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.19 (2026-12-03)
+- Mods: **Transmog Any Hand Look** - everything held in the hands (one- and two-handed weapons, shields, off-hands,
+  quivers) shares one pool of looks at the Mystic: a shield can look like a sword, a dagger like an axe. (#40)
+- Mods: **Transmog Ethereal Items** - ethereal items can take other looks at the Mystic and give theirs, like any
+  legendary. (#40)
+- Mods: **Unlock All Cosmetics** now also learns every transmog look.
+- **After updating, the first start builds the game code again, once** (only the changed part: quick).
+- Also has everything in v1.3.18 below.
+
 ## v1.3.18 (2026-12-03)
 - Mods: **Fast Gem Upgrades** no longer leaves the skill buttons' A / X / Y / B / RB / RT letters dark after you change
   a skill. The cheat sped up every menu animation, not only the gem upgrade, and animations longer than a second got

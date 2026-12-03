@@ -50,6 +50,8 @@ MOD_ENTRIES = [
     0x961510,  # the server handles the client's messages: D3_TEST_TOUR's waypoint stops (crash hunt, a test only)
     0x6a2a20,  # the transmute's recipe match (D3_MODS_LOG: its answer, GitHub #31)
     0x882340,  # the transmute's recipe run (D3_MODS_LOG: its answer and error code, GitHub #31)
+    0x6a4b20,  # Crafting_GetTransmogSlot(GBID) (transmog any hand look, GitHub #40)
+    0x6a5580,  # can this item take this look (transmog any hand look: its per-group rules, GitHub #40)
 ]
 # Instruction variants, switched at run time (d3_mods_word: 0 = the game's own instruction): main offset ->
 # (the original word, checked by gen.py; [the variant word]) or [(a number, C written by hand)]. d3_mods.c k_sites has
@@ -81,6 +83,9 @@ MOD_VARIANTS = {
                                              #   Drops ancient / primal modes before v1.3.8 carry a rank too and were
                                              #   taken instead ("Conversion failed", GitHub #31); later ones go on to
                                              #   the gem checks
+    0x6a4b38: (0x340000c0, [0x14000006]),   # tmog ethereal: Crafting_GetTransmogSlot's "item has label 0x2f" (no
+                                             #   transmog: ethereal items) -> the slot is worked out as for any item
+                                             #   (GitHub #40)
     0x6a265c: (0xbc685928, [0x1e2e1008]),   # gem100: legendary gem upgrade chance -> 1.0
     0x349ba8: (0xbd406662, [(1, '{ union { uint32_t u; float f; } e = {LD32(c->x[19] + 0x64ull)}, '
                                 'd = {LD32(c->x[19] + 0x68ull)}; '
