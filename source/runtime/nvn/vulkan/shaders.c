@@ -291,6 +291,169 @@ static const char *builtin_src(const char *name, int *stage) {
                "  o = vec4(clamp(vec3(y + 1.402 * c.y, y - 0.344136 * c.x - 0.714136 * c.y, y + 1.772 * c.x), 0.0, 1.0), 1.0);\n"
                "}\n";
     }
+    // ---- (Diablo III, Video tab "Ambient occlusion"; GitHub #40) GTAO over the world: exec.c gtao_apply. The
+    // visibility-bitmask GTAO evaluator and the plane-aware denoiser are SanctuaryPort's (github.com/CaduGimenes/
+    // SanctuaryPort, gpu/shadps4/video_core/host_shaders/gtao_*.comp, GPL-2.0-or-later), made fragment passes here at
+    // full resolution without its depth pyramid and history cache. pc.proj = (P00, P11, A, B): view distance
+    // = B / (depth - A); pc.dims = (scene width, height, strength, radius in world units). The Switch version draws no
+    // AO of its own, so the result multiplies the world's colour once its opaque part is drawn.
+    if (!strncmp(name, "gtao_", 5)) {
+        *stage = STAGE_FRAGMENT;
+#define GTAO_HEAD "#version 450\n" \
+                  "layout(push_constant) uniform P { vec4 proj; vec4 dims; } pc;\n" \
+                  "layout(location = 0) out vec4 o;\n" \
+                  "float gfar() { return pc.proj.w / (1.0 - pc.proj.z); }\n"
+        if (!strcmp(name, "gtao_dist.frag"))  // depth -> view distance (R32F)
+            return GTAO_HEAD
+                   "layout(set = 0, binding = 0) uniform sampler2D dep;\n"
+                   "void main() {\n"
+                   "  float d = texelFetch(dep, ivec2(gl_FragCoord.xy), 0).r;\n"
+                   "  o = vec4(clamp(pc.proj.w / min(d - pc.proj.z, -1e-7), 0.0, gfar()));\n"
+                   "}\n";
+        if (!strcmp(name, "gtao_eval.frag"))  // view distance -> visibility (R8)
+            return GTAO_HEAD
+                   "layout(set = 0, binding = 0) uniform sampler2D viewDist;\n"
+                   "const float PI = 3.14159265, HALF_PI = 1.57079633;\n"
+                   "const int SLICES = 3, STEPS = 6;\n"
+                   "float load_dist(ivec2 p) { return texelFetch(viewDist, clamp(p, ivec2(0), ivec2(pc.dims.xy) - 1), 0).r; }\n"
+                   "vec3 view_pos(vec2 p, float dist) {\n"
+                   "  vec2 uv = (p + 0.5) / pc.dims.xy;\n"
+                   "  vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);\n"
+                   "  return vec3(ndc * abs(vec2(1.0) / pc.proj.xy) * dist, -dist);\n"
+                   "}\n"
+                   "float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }\n"
+                   "float fast_acos(float x) {\n"
+                   "  float ax = abs(x);\n"
+                   "  float r = (-0.156583 * ax + HALF_PI) * sqrt(max(0.0, 1.0 - ax));\n"
+                   "  return x >= 0.0 ? r : PI - r;\n"
+                   "}\n"
+                   "float slice_measure(float h, float n, float cos_n, float sin_n) {\n"
+                   "  float f = 0.25 * (-cos(2.0 * h - n) + cos_n + 2.0 * h * sin_n);\n"
+                   "  return h < 0.0 ? -f : f;\n"
+                   "}\n"
+                   "uint sector_mask(float lo, float hi) {\n"
+                   "  uint a = uint(floor(clamp(lo, 0.0, 1.0) * 32.0 + 0.5));\n"
+                   "  uint b = uint(floor(clamp(hi, 0.0, 1.0) * 32.0 + 0.5));\n"
+                   "  if (b <= a || a >= 32u) return 0u;\n"
+                   "  uint count = b - a;\n"
+                   "  return (count >= 32u ? 0xffffffffu : ((1u << count) - 1u)) << a;\n"
+                   "}\n"
+                   "void main() {\n"
+                   "  ivec2 pix = ivec2(gl_FragCoord.xy);\n"
+                   "  ivec2 dims_i = ivec2(pc.dims.xy);\n"
+                   "  float far = gfar();\n"
+                   "  float dist = load_dist(pix);\n"
+                   "  if (dist >= far * 0.995) { o = vec4(1.0); return; }\n"
+                   "  vec3 P = view_pos(vec2(pix), dist);\n"
+                   "  vec3 pl = view_pos(vec2(pix + ivec2(-1, 0)), load_dist(pix + ivec2(-1, 0)));\n"
+                   "  vec3 pr = view_pos(vec2(pix + ivec2( 1, 0)), load_dist(pix + ivec2( 1, 0)));\n"
+                   "  vec3 pu = view_pos(vec2(pix + ivec2(0, -1)), load_dist(pix + ivec2(0, -1)));\n"
+                   "  vec3 pd = view_pos(vec2(pix + ivec2(0,  1)), load_dist(pix + ivec2(0,  1)));\n"
+                   "  vec3 dx = pix.x == 0 ? (pr - P) : pix.x == dims_i.x - 1 ? (P - pl)\n"
+                   "          : (abs(pr.z - P.z) < abs(P.z - pl.z) ? pr - P : P - pl);\n"
+                   "  vec3 dy = pix.y == 0 ? (pd - P) : pix.y == dims_i.y - 1 ? (P - pu)\n"
+                   "          : (abs(pd.z - P.z) < abs(P.z - pu.z) ? pd - P : P - pu);\n"
+                   "  vec3 V = normalize(-P);\n"
+                   "  vec3 N = normalize(cross(dx, dy));\n"
+                   "  if (dot(N, V) < 0.0) N = -N;\n"
+                   "  P += V * (0.0005 * dist);\n"
+                   "  float radius = pc.dims.w;\n"
+                   "  float radius_px = min(radius / (abs(1.0 / pc.proj.y) * dist) * 0.5 * pc.dims.y, 0.10 * pc.dims.y);\n"
+                   "  if (radius_px < 1.5) { o = vec4(1.0); return; }\n"
+                   "  float noise_dir = ign(vec2(pix));\n"
+                   "  float noise_step = ign(vec2(pix) + vec2(37.0, 17.0));\n"
+                   "  float falloff_mul = -1.0 / (radius * 0.5), falloff_add = 1.0 / 0.5;\n"
+                   "  float visibility = 0.0, weight_sum = 0.0;\n"
+                   "  for (int slice = 0; slice < SLICES; ++slice) {\n"
+                   "    float phi = (float(slice) + noise_dir) * (PI / float(SLICES));\n"
+                   "    vec2 dir = vec2(cos(phi), sin(phi));\n"
+                   "    vec3 dir_v = vec3(dir.x, -dir.y, 0.0);\n"
+                   "    vec3 ortho = dir_v - dot(dir_v, V) * V;\n"
+                   "    vec3 axis = normalize(cross(ortho, V));\n"
+                   "    vec3 proj_n = N - axis * dot(N, axis);\n"
+                   "    float proj_len = length(proj_n) + 1e-5;\n"
+                   "    float cos_n = clamp(dot(proj_n, V) / proj_len, 0.0, 1.0);\n"
+                   "    float n = sign(dot(ortho, proj_n)) * fast_acos(cos_n);\n"
+                   "    float sin_n = sin(n);\n"
+                   "    cos_n = cos(n);\n"
+                   "    float left = n - HALF_PI, right = n + HALF_PI;\n"
+                   "    float measure_left = slice_measure(left, n, cos_n, sin_n);\n"
+                   "    float total = slice_measure(right, n, cos_n, sin_n) - measure_left;\n"
+                   "    float inv_total = 1.0 / max(total, 1e-4);\n"
+                   "    uint mask = 0u;\n"
+                   "    float occlusion = 0.0;\n"
+                   "    for (int side = 0; side < 2; ++side) {\n"
+                   "      float sgn = side == 0 ? 1.0 : -1.0;\n"
+                   "      float step_phase = fract(noise_step + float(slice) * 0.61803399 + float(side) * 0.38196601);\n"
+                   "      for (int step = 0; step < STEPS; ++step) {\n"
+                   "        float f = (float(step) + step_phase) / float(STEPS);\n"
+                   "        float len_px = max(f * f * radius_px, float(step + 1));\n"
+                   "        vec2 sp = vec2(pix) + sgn * dir * len_px;\n"
+                   "        if (any(lessThan(sp, vec2(0.0))) || any(greaterThan(sp, pc.dims.xy - 1.0))) break;\n"
+                   "        float sample_dist = load_dist(ivec2(floor(sp + 0.5)));\n"
+                   "        vec3 d = view_pos(sp, sample_dist) - P;\n"
+                   "        float dv = dot(d, V), dd = dot(d, d);\n"
+                   "        float len = sqrt(dd);\n"
+                   "        float cos_front = dv * inversesqrt(max(dd, 1e-12));\n"
+                   "        const float thickness = 1.0;\n"
+                   "        float cos_back = (dv - thickness) * inversesqrt(max(dd - 2.0 * thickness * dv + thickness * thickness, 1e-12));\n"
+                   "        float theta_front = sgn * fast_acos(clamp(cos_front, -1.0, 1.0));\n"
+                   "        float theta_back = sgn * fast_acos(clamp(cos_back, -1.0, 1.0));\n"
+                   "        if ((theta_front >= right && theta_back >= right) || (theta_front <= left && theta_back <= left)) continue;\n"
+                   "        float u_front = (slice_measure(clamp(theta_front, left, right), n, cos_n, sin_n) - measure_left) * inv_total;\n"
+                   "        float u_back = (slice_measure(clamp(theta_back, left, right), n, cos_n, sin_n) - measure_left) * inv_total;\n"
+                   "        uint fresh = sector_mask(min(u_front, u_back), max(u_front, u_back)) & ~mask;\n"
+                   "        mask |= fresh;\n"
+                   "        occlusion += float(bitCount(fresh)) * (1.0 / 32.0) * clamp(len * falloff_mul + falloff_add, 0.0, 1.0);\n"
+                   "      }\n"
+                   "    }\n"
+                   "    float slice_weight = proj_len * total;\n"
+                   "    visibility += slice_weight * (1.0 - occlusion);\n"
+                   "    weight_sum += slice_weight;\n"
+                   "  }\n"
+                   "  o = vec4(pow(clamp(visibility / max(weight_sum, 1e-4), 0.0, 1.0), 2.2));\n"
+                   "}\n";
+        if (!strcmp(name, "gtao_blur.frag"))  // visibility + distance -> denoised visibility (R8)
+            return GTAO_HEAD
+                   "layout(set = 0, binding = 0) uniform sampler2D aoIn;\n"
+                   "layout(set = 0, binding = 1) uniform sampler2D viewDist;\n"
+                   "float load_dist(ivec2 p) { return texelFetch(viewDist, clamp(p, ivec2(0), ivec2(pc.dims.xy) - 1), 0).r; }\n"
+                   "void main() {\n"
+                   "  ivec2 pix = ivec2(gl_FragCoord.xy);\n"
+                   "  ivec2 dims_i = ivec2(pc.dims.xy);\n"
+                   "  float zc = load_dist(pix), zl = load_dist(pix - ivec2(1, 0)), zr = load_dist(pix + ivec2(1, 0));\n"
+                   "  float zu = load_dist(pix - ivec2(0, 1)), zd = load_dist(pix + ivec2(0, 1));\n"
+                   "  float dzdx = pix.x == 0 ? (zr - zc) : pix.x == dims_i.x - 1 ? (zc - zl) : (abs(zr - zc) < abs(zc - zl) ? zr - zc : zc - zl);\n"
+                   "  float dzdy = pix.y == 0 ? (zd - zc) : pix.y == dims_i.y - 1 ? (zc - zu) : (abs(zd - zc) < abs(zc - zu) ? zd - zc : zc - zu);\n"
+                   "  float tol = 1.0 / max(zc * 0.03, 1e-4);\n"
+                   "  const float kernel[5] = float[5](1.0/16.0, 4.0/16.0, 6.0/16.0, 4.0/16.0, 1.0/16.0);\n"
+                   "  float sum = 0.0, wsum = 0.0;\n"
+                   "  for (int y = -2; y <= 2; ++y)\n"
+                   "    for (int x = -2; x <= 2; ++x) {\n"
+                   "      ivec2 p = clamp(pix + ivec2(x, y), ivec2(0), dims_i - 1);\n"
+                   "      float z = texelFetch(viewDist, p, 0).r;\n"
+                   "      float rel = (z - (zc + dzdx * float(x) + dzdy * float(y))) * tol;\n"
+                   "      float weight = kernel[x + 2] * kernel[y + 2] * exp(-rel * rel);\n"
+                   "      sum += texelFetch(aoIn, p, 0).r * weight;\n"
+                   "      wsum += weight;\n"
+                   "    }\n"
+                   "  o = vec4(sum / max(wsum, 1e-6));\n"
+                   "}\n";
+        if (!strcmp(name, "gtao_apply.frag"))  // denoised visibility -> multiplier for the (gamma-encoded) colour
+            return GTAO_HEAD
+                   "layout(set = 0, binding = 0) uniform sampler2D aoIn;\n"
+                   "void main() {\n"
+                   "  float v = clamp(texelFetch(aoIn, ivec2(gl_FragCoord.xy), 0).r, 0.0, 1.0);\n"
+                   "  float m = 1.0 - pc.dims.z * (1.0 - v);\n"
+                   "  o = vec4(vec3(m), 1.0);\n"
+                   "}\n";
+        if (!strcmp(name, "gtao_show.frag"))  // (D3_GTAO_SHOW: the visibility as grey)
+            return GTAO_HEAD
+                   "layout(set = 0, binding = 0) uniform sampler2D aoIn;\n"
+                   "void main() { o = vec4(vec3(texelFetch(aoIn, ivec2(gl_FragCoord.xy), 0).r), 1.0); }\n";
+#undef GTAO_HEAD
+        return NULL;
+    }
     // ---- post passes before the present (Video tab "Anti-aliasing" / "Upscaler"): exec.c vk_present_draw.
     // Each draws a fullscreen triangle into an image the size of its output; push constants: two vec4.
     // Depth copy that upsamples (exec.c depth_upsample_draw): bilinear depth from the source region. a.xy = the

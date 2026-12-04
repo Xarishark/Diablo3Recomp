@@ -831,6 +831,14 @@ static void tab_display(void) {
         static const char *hd[] = {"Off", "On"};
         opt_choice("HD textures", &g_settings.hd_textures, hd, 2, 1,
                    "AI-upscaled textures from the hdtex folder. Changes show as new areas load.");
+        if (game_is_d3())  // (GitHub #40: GTAO from SanctuaryPort, added over the world - the Switch version draws no AO)
+        {
+            static const char *ao[] = {"Off", "Low", "High"};
+            opt_choice("Ambient occlusion", &g_settings.gtao, ao, 3, 0,
+                       "Soft shadows where things meet: corners, under walls, between rocks (GTAO, from the "
+                       "SanctuaryPort project). The Switch version has none of its own. Low: lighter, tighter "
+                       "shadows. High: darker, wider. Costs some speed.");
+        }
         if (game_is_d3()) {  // (the tester 2026-11-17: "give the player an option to extract the menu fonts from their pc copy")
             static std::atomic<int> state{0};  // 0 idle, 1 picking / reading, 2 done, 3 failed
             static char why[300];

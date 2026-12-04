@@ -5925,6 +5925,7 @@ static void draw(CmdRec *r, bool indexed) {
     PROF_ADD(prof_draw);
 }
 static uint64_t prof_tp_;
+static void gtao_draw_hook(Prog *pr);  // (Diablo III ambient occlusion, below)
 static void draw_(CmdRec *r, bool indexed) {
     if (prof) prof_tp_ = SDL_GetTicksNS();
     if (!st.program) { SKIP(SK_NO_PROGRAM); return; }
@@ -6152,6 +6153,7 @@ static void draw_(CmdRec *r, bool indexed) {
     snap_reason = "draw-colorwrite";
     for (int i = 0; i < st.rt.ncolor; i++)
         if (st.rt.color[i] && ((st.channel_mask >> (i * 4)) & 0xF)) snapshots_invalidate(st.rt.color[i]);
+    if (g_settings.gtao) gtao_draw_hook(pr);
     begin_pass();
     VkCommandBuffer cb = vk_cmd();
 
@@ -6648,6 +6650,13 @@ static void debug_draw(Prog *pr, CmdRec *r, bool indexed) {
             const float *u = (const float *)(uintptr_t)st.ubuf[1][c].addr;
             LOG("[draw]   fcb%d %llx size %u:", c, (unsigned long long)st.ubuf[1][c].addr, (unsigned)st.ubuf[1][c].size);
             for (int k = 0; k < 96 && k * 4 < (int)st.ubuf[1][c].size; k++) LOG(" %.6g", u[k]);
+            LOG("\n");
+        }
+        for (int c = 0; pr->vi && c < 18; c++) {  // (vertex cbufs too: the camera matrices, for GTAO; mask bit c + 3)
+            if (!((pr->vi->cbuf_mask >> (c + 3)) & 1) || !st.ubuf[0][c].addr) continue;
+            const float *u = (const float *)(uintptr_t)st.ubuf[0][c].addr;
+            LOG("[draw]   vcb%d %llx size %u:", c, (unsigned long long)st.ubuf[0][c].addr, (unsigned)st.ubuf[0][c].size);
+            for (int k = 0; k < 96 && k * 4 < (int)st.ubuf[0][c].size; k++) LOG(" %.6g", u[k]);
             LOG("\n");
         }
     }
@@ -7375,6 +7384,230 @@ static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *
     fullscreen_vertex_bind(cb);
     rec_CmdDraw(cb, 3, 1, 0, 0);
     rec_CmdEndRendering(cb);
+}
+
+// ---- (Diablo III) Video tab "Ambient occlusion" (GitHub #40): GTAO from SanctuaryPort (shaders.c gtao_*.frag, GPL-2.0-
+// or-later). Its PS4 version replaces the game's own SSAO; the Switch version draws none (its world is drawn straight
+// into the scene colour: opaque draws with depth writes, then blended ones without), so here the AO is worked out from
+// the scene depth once the opaque part is drawn - before the first blended draw without depth writes (fire, spells,
+// glows) or, failing that, before the frame leaves the scene image - and multiplied into the colour.
+// Camera: the scene draws' vertex cbuf 0 (2384 bytes) holds world (floats 8-23), view (24-39), world-view (40-55) and
+// world-view-projection (56-71) rows: P00 = |row 56|, P11 = |row 60| (the view rows are unit vectors), clip w = row
+// 68 (the distance), clip z = A w + B from row 64; NVN depth mode 1 (near is zero) -> depth = A + B / distance.
+// D3_GTAO_STRENGTH (0-1, default 0.6) / D3_GTAO_RADIUS (world units, default 3) for tests; D3_GTAO_LOG=1 logs it.
+static struct {
+    uint64_t frame;
+    NvnTexture *color, *depth;
+    float proj[4];
+    int opaque, dw_draws, cb_size, rejects, retargets;
+    float l3;
+    bool cam, applied;
+} gt;
+static float gtao_vp[2];  // (the scene draws' viewport size, guest pixels)
+
+static VkPipeline gtao_pipeline(const char *fs, VkFormat fmt, bool mul) {
+    static struct { const char *fs; VkFormat f; bool mul; VkPipeline p; } cache[12];
+    for (int i = 0; i < 12; i++) if (cache[i].p && cache[i].fs == fs && cache[i].f == fmt && cache[i].mul == mul) return cache[i].p;
+    post_layout_init();
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = vk_builtin_shader("post.vert"), .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = vk_builtin_shader(fs), .pName = "main"}};
+    VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                                                 .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkPipelineViewportStateCreateInfo vs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                 .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};
+    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                               .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    // (mul: colour = colour * the shader's output, alpha kept)
+    VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = mul ? 0x7 : 0xF, .blendEnable = mul,
+                                               .srcColorBlendFactor = VK_BLEND_FACTOR_ZERO, .dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR,
+                                               .colorBlendOp = VK_BLEND_OP_ADD, .srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+                                               .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE, .alphaBlendOp = VK_BLEND_OP_ADD};
+    VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1,
+                                              .pAttachments = &cba};
+    VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    uint32_t ndyn = 2;
+    fullscreen_vertex_dyn(dyn, &ndyn, 3);
+    VkPipelineDynamicStateCreateInfo dy = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = ndyn, .pDynamicStates = dyn};
+    VkPipelineRenderingCreateInfo ri = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1,
+                                        .pColorAttachmentFormats = &fmt};
+    VkPipelineDepthStencilStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &ri, .stageCount = 2,
+                                       .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vs,
+                                       .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
+                                       .pColorBlendState = &cb, .pDynamicState = &dy, .layout = post_layout};
+    VkPipeline p;
+    VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p));
+    for (int i = 0; i < 12; i++) if (!cache[i].p) { cache[i].fs = fs; cache[i].f = fmt; cache[i].mul = mul; cache[i].p = p; break; }
+    return p;
+}
+
+// GTAO image i (0 distance R32F, 1-2 visibility R8) at w x h, kept until the size changes
+static TexBackend *gtao_image(int i, uint32_t w, uint32_t h) {
+    static TexBackend img[3];
+    TexBackend *d = &img[i];
+    VkFormat f = i == 0 ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_R8_UNORM;
+    if (d->image && (d->width != w || d->height != h)) {
+        vk_views_forget(d);
+        vk_defer_image(d->image, d->mem);
+        d->image = VK_NULL_HANDLE;
+        d->mem = VK_NULL_HANDLE;
+    }
+    if (!d->image) {
+        VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f,
+                                .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                                .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+        if (vmaCreateImage(g_vk.vma, &ci, &ai, &d->image, &d->mem, NULL) != VK_SUCCESS) { d->image = VK_NULL_HANDLE; return NULL; }
+        d->format = f; d->width = w; d->height = h; d->depth = 1; d->layers = 1; d->levels = 1;
+        d->samples = 1; d->aspect = VK_IMAGE_ASPECT_COLOR_BIT; d->base_type = VK_IMAGE_VIEW_TYPE_2D;
+        vk_image_init_layout(vk_cmd(), d->image, d->aspect);
+    }
+    return d;
+}
+
+// One fullscreen pass into the top-left aw x ah of dst (view dv, format df); load: keep what is there (the apply)
+static void gtao_pass(VkCommandBuffer cb, const char *fs, const VkImageView *srcs, int n, VkImageView dv, VkFormat df,
+                      uint32_t dw, uint32_t dh, uint32_t aw, uint32_t ah, bool mul, const float pc[8]) {
+    VkPipeline pipe = gtao_pipeline(fs, df, mul);
+    vk_full_barrier(cb);
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dv,
+                                    .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                    .loadOp = mul ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {aw, ah}},
+                          .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    rec_CmdBeginRendering(cb, &ri);
+    VkDescriptorSet ds = vk_alloc_set(post_set_layout);
+    VkDescriptorImageInfo ii[3];
+    VkWriteDescriptorSet w[3];
+    for (int i = 0; i < n; i++) {
+        ii[i] = (VkDescriptorImageInfo){vk_default_sampler(false), srcs[i], VK_IMAGE_LAYOUT_GENERAL};
+        w[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = (uint32_t)i,
+                                      .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                      .pImageInfo = &ii[i]};
+    }
+    rec_UpdateDescriptorSets((uint32_t)n, w);
+    rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, post_layout, 0, 1, &ds, 0, NULL);
+    VkViewport vp = {0, 0, (float)dw, (float)dh, 0, 1};
+    VkRect2D sc = {{0, 0}, {aw, ah}};
+    rec_CmdSetViewport(cb, 0, 1, &vp);
+    rec_CmdSetScissor(cb, 0, 1, &sc);
+    rec_CmdPushConstants(cb, post_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, pc);
+    fullscreen_vertex_bind(cb);
+    rec_CmdDraw(cb, 3, 1, 0, 0);
+    rec_CmdEndRendering(cb);
+}
+
+static void gtao_apply(void) {
+    TexBackend *cbk = gt.color && gt.color->backend ? gt.color->backend : NULL;
+    TexBackend *dbk = gt.depth && gt.depth->backend ? gt.depth->backend : NULL;
+    if (!cbk || !dbk || cbk->samples != 1 || dbk->samples != 1 || !(dbk->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) return;
+    float sx = 1, sy = 1;
+    renderer_texture_scale(gt.color, &sx, &sy);
+    // (the scene's part of the image: the viewport of its draws, Dynamic resolution included)
+    uint32_t w = cbk->width < dbk->width ? cbk->width : dbk->width, h = cbk->height < dbk->height ? cbk->height : dbk->height;
+    uint32_t aw = (uint32_t)lroundf(gtao_vp[0] * sx), ah = (uint32_t)lroundf(gtao_vp[1] * sy);
+    if (!aw || aw > w) aw = w;
+    if (!ah || ah > h) ah = h;
+    if (aw < 16 || ah < 16) return;
+    TexBackend *dist = gtao_image(0, w, h), *ao0 = gtao_image(1, w, h), *ao1 = gtao_image(2, w, h);
+    if (!dist || !ao0 || !ao1) return;
+    // (Video tab: 1 Low = strength 0.6, radius 8 world units; 2 High = 1.0, 14 - the tester 2026-12-04: radius 3 was too faint)
+    float strength = g_settings.gtao >= 2 ? 1.0f : 0.6f, radius = g_settings.gtao >= 2 ? 14.0f : 8.0f;
+    if (getenv("D3_GTAO_STRENGTH")) strength = (float)atof(getenv("D3_GTAO_STRENGTH"));
+    if (getenv("D3_GTAO_RADIUS")) radius = (float)atof(getenv("D3_GTAO_RADIUS"));
+    vk_end_pass();
+    VkCommandBuffer cb = vk_cmd();
+    static const VkComponentMapping id = {0};
+    VkImageView dep = vk_image_view(dbk, VK_IMAGE_VIEW_TYPE_2D, dbk->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_DEPTH_BIT);
+    VkImageView dv = post_view(dist), a0 = post_view(ao0), a1 = post_view(ao1);
+    VkImageView cv = vk_image_view(cbk, VK_IMAGE_VIEW_TYPE_2D, cbk->format, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
+    if (!dep || !dv || !a0 || !a1 || !cv) return;
+    float pc[8] = {gt.proj[0], gt.proj[1], gt.proj[2], gt.proj[3], (float)aw, (float)ah, strength, radius};
+    gtao_pass(cb, "gtao_dist.frag", &dep, 1, dv, dist->format, w, h, aw, ah, false, pc);
+    gtao_pass(cb, "gtao_eval.frag", &dv, 1, a0, ao0->format, w, h, aw, ah, false, pc);
+    VkImageView bl[2] = {a0, dv};
+    gtao_pass(cb, "gtao_blur.frag", bl, 2, a1, ao1->format, w, h, aw, ah, false, pc);
+    static int show = -1;
+    if (show < 0) show = getenv("D3_GTAO_SHOW") != NULL;  // (test: the AO itself instead of the picture)
+    gtao_pass(cb, show ? "gtao_show.frag" : "gtao_apply.frag", &a1, 1, cv, cbk->format, cbk->width, cbk->height, aw, ah,
+              !show, pc);
+    vk_full_barrier(cb);
+    ss_forget();
+    static int logged;
+    if (getenv("D3_GTAO_LOG") && logged < 20) {
+        logged++;
+        LOG("[gtao] frame %llu: %ux%u of %ux%u (color fmt %d, depth fmt %d) proj %.5f %.5f %.7f %.5f after %d opaque draws\n",
+            (unsigned long long)gt.frame, aw, ah, w, h, cbk->format, dbk->format, gt.proj[0], gt.proj[1], gt.proj[2], gt.proj[3],
+            gt.opaque);
+    }
+}
+
+static void gtao_draw_hook(Prog *pr) {
+    if (!game_is_d3()) return;
+    static long from = -1;  // (D3_GTAO_FROM=<frame>: on from that frame - before / after shots in one test run)
+    if (from < 0) from = getenv("D3_GTAO_FROM") ? atol(getenv("D3_GTAO_FROM")) : 0;
+    if (from && renderer_present_count() < (uint64_t)from) return;
+    extern uint64_t renderer_exec_frame(void);
+    uint64_t f = renderer_exec_frame();
+    if (f != gt.frame) {
+        static int dbg = -1;
+        if (dbg < 0) dbg = getenv("D3_GTAO_LOG") != NULL;
+        if (dbg && gt.frame && gt.frame % 300 == 0)  // (D3_GTAO_LOG: a line every 300 frames - why it did or didn't run)
+            LOG("[gtao] frame %llu: %s, camera %s, %d opaque, %d depth-writing draws, last cbuf0 %d bytes, %d camera rejects (|w row|^2 %.3f), %d scene images\n",
+                (unsigned long long)gt.frame, gt.applied ? "applied" : "NOT applied", gt.cam ? "yes" : "no", gt.opaque, gt.dw_draws,
+                gt.cb_size, gt.rejects, gt.l3, gt.retargets);
+        memset(&gt, 0, sizeof gt), gt.frame = f;
+    }
+    if (gt.applied || !st.rt.ncolor || !st.rt.color[0]) return;
+    if (st.rt.depth && st.ds[0] && st.ds[1]) {
+        gt.dw_draws++;
+        if (pr->vi && ((pr->vi->cbuf_mask >> 3) & 1) && st.ubuf[0][0].addr) gt.cb_size = (int)st.ubuf[0][0].size;
+    }
+    bool scene = gt.cam && st.rt.color[0] == gt.color && st.rt.depth == gt.depth;
+    if (gt.cam && gt.opaque >= 20 && !scene) {  // (the scene's opaque part is done: the frame moves to another image)
+        gt.applied = true;
+        gtao_apply();
+        return;
+    }
+    // a scene camera draw: depth test + write, vertex cbuf 0 of 2384 bytes with the matrices
+    if (st.rt.depth && st.ds[0] && st.ds[1] && pr->vi && ((pr->vi->cbuf_mask >> 3) & 1) && st.ubuf[0][0].addr &&
+        st.ubuf[0][0].size == 2384) {
+        const float *m = (const float *)(uintptr_t)st.ubuf[0][0].addr;
+        const float *r0 = m + 56, *r1 = m + 60, *r2 = m + 64, *r3 = m + 68;
+        // (an object's own scale s multiplies the xyz part of every row: |w row| = s; the w parts are the translation)
+        float l3 = r3[0] * r3[0] + r3[1] * r3[1] + r3[2] * r3[2];
+        bool ok3 = l3 > 1e-4f && l3 < 1e4f;
+        if (!ok3) gt.rejects++, gt.l3 = l3;
+        if (ok3) {
+            float sc = sqrtf(l3);
+            float a = (r2[0] * r3[0] + r2[1] * r3[1] + r2[2] * r3[2]) / l3, b = r2[3] - a * r3[3];
+            float p0 = sqrtf(r0[0] * r0[0] + r0[1] * r0[1] + r0[2] * r0[2]) / sc, p1 = sqrtf(r1[0] * r1[0] + r1[1] * r1[1] + r1[2] * r1[2]) / sc;
+            // (P11 / P00 = the viewport's aspect for a uniformly scaled object: others don't give the projection)
+            float asp = st.viewport[0][3] > 0 ? st.viewport[0][2] / st.viewport[0][3] : 0;
+            if (a > 1.0f && b < 0 && p0 > 0.1f && p1 > 0.1f && isfinite(a) && isfinite(b) && fabsf(p1 / p0 - asp) < 0.02f * asp) {
+                gt.proj[0] = p0, gt.proj[1] = p1, gt.proj[2] = a, gt.proj[3] = b;
+                if (!scene) gt.opaque = 0, gt.retargets++;  // (camera draws into another image: that is the scene now)
+                gt.color = st.rt.color[0], gt.depth = st.rt.depth, gt.cam = true;
+                gtao_vp[0] = st.viewport[0][2], gtao_vp[1] = st.viewport[0][3];
+                gt.opaque++;
+                return;
+            }
+        }
+    }
+    if (scene && st.ds[1]) { gt.opaque++; return; }  // (more opaque world)
+    if (!gt.cam || gt.opaque < 20) return;
+    // the first blended draw without depth writes into the scene, or anything that leaves the scene image
+    if (scene ? (!st.ds[1] && (st.color_state[0] & 1)) : true) {
+        gt.applied = true;
+        gtao_apply();
+    }
 }
 
 // Depth copy that upsamples (copy_texture): a fullscreen draw writing bilinear depth (depthup.frag) into the destination

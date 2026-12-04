@@ -51,6 +51,7 @@ Settings g_settings = {
     .upscaler = UPSCALE_SHARP,  // (MetalFX on macOS, AMD FSR 1 on Windows)
     .sharpen = 5,
     .hd_textures = 1,
+    .gtao = 0,
     .frame_rate = 60,
     .game_fxaa = 0,
     .upscaler_auto = true,
@@ -229,6 +230,7 @@ void settings_load(void) {
         else if (!strcmp(key, "game_fxaa")) g_settings.game_fxaa = atoi(val) != 0;
         else if (!strcmp(key, "frame_rate")) { int v = atoi(val); g_settings.frame_rate = v >= 240 ? 240 : v >= 120 ? 120 : 60; }
         else if (!strcmp(key, "hd_textures")) g_settings.hd_textures = atoi(val) != 0;
+        else if (!strcmp(key, "gtao")) { int v = atoi(val); g_settings.gtao = v < 0 ? 0 : v > 2 ? 2 : v; }
         else if (!strcmp(key, "sharpen")) { int v = atoi(val); g_settings.sharpen = v < 0 ? 0 : v > 10 ? 10 : v; }
         else if (!strcmp(key, "antialias")) g_settings.antialias = !strcmp(val, "off") ? AA_OFF : AA_SMAA;  // ("fxaa": SMAA now)
         else if (!strcmp(key, "inv_keys")) g_settings.inv_keys = atoi(val) != 0;
@@ -335,6 +337,7 @@ void settings_save(void) {
     fprintf(f, "antialias = %s\n", g_settings.antialias == AA_SMAA ? "smaa" : "off");
     fprintf(f, "sharpen = %d\n", g_settings.sharpen);
     fprintf(f, "hd_textures = %d\n", g_settings.hd_textures);
+    fprintf(f, "gtao = %d\n", g_settings.gtao);
     fprintf(f, "frame_rate = %d\n", g_settings.frame_rate);
     fprintf(f, "game_fxaa = %d\n", g_settings.game_fxaa);
     fprintf(f, "resolution = %s\n", g_settings.res_auto ? "auto" : res_name(g_settings.res_mode));

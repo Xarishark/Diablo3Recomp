@@ -8,7 +8,11 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.23 (2026-12-04)
+## What's new in v1.3.24 (2026-12-04)
+- New: PC Settings > Video > Ambient Occlusion (Off / Low / High): soft shadows in corners and under walls (GTAO from SanctuaryPort). (#40)
+- (v1.3.23) Everything below.
+
+### v1.3.23 (2026-12-04)
 - amiibo Portal item: no new copy at every start when yours is in the stash. (#46)
 - (v1.3.22) Everything below.
 
@@ -262,6 +266,7 @@ from their own copy.
 
 ## Credits
 - **d3hack** by god-jester (GPL-2.0) and **Diablo III Mobile** by Desm0nt (its 2.7.7 port; GPL-2.0) - the Mods
+- **SanctuaryPort** by CaduGimenes (GPL-2.0-or-later) - the GTAO shaders behind Video > Ambient Occlusion
 - **LAS Recomp**, a static recompilation of The Legend of Zelda: Link's Awakening for Switch (MIT) - the base this
   project is built from
 - **Ryujinx** (MIT) - references for the audio renderer and the shader decoder

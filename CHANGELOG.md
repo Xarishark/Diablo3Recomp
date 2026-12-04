@@ -2,6 +2,15 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.24 (2026-12-04)
+- New: **PC Settings > Video > Ambient Occlusion** (Off / Low / High, off by default). Adds soft shadows where
+  things meet: along the bottom of walls, in corners, around rocks, under characters. The Switch version draws no
+  ambient occlusion of its own, so this is added on top of the world, before fire, spells and glows are drawn (they
+  don't get darker). It uses the GTAO shaders from the SanctuaryPort project (GPL-2.0). Low: lighter, tighter
+  shadows. High: darker, wider. Costs some speed. (#40)
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.23 below.
+
 ## v1.3.23 (2026-12-04)
 - **amiibo Portal item no longer comes back.** Since v1.3.16 a hero without an amiibo Portal item gets one, but the
   check only looked in the bag. A portal kept in the stash wasn't seen, so a new one was added at every start. The
