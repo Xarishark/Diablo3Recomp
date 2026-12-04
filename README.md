@@ -8,7 +8,11 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.24 (2026-12-04)
+## What's new in v1.3.25 (2026-12-04)
+- Fixed a crash when the PC's memory runs out after a long session; the log now records memory use. (#47)
+- (v1.3.24) Everything below.
+
+### v1.3.24 (2026-12-04)
 - New: PC Settings > Video > Ambient Occlusion (Off / Low / High): soft shadows in corners and under walls (GTAO from SanctuaryPort). (#40)
 - (v1.3.23) Everything below.
 

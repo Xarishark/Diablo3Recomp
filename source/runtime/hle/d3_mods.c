@@ -1752,7 +1752,8 @@ static void d3_mem_watch(void) {
     extern uint64_t SDL_GetTicks(void);
     static uint64_t high, last_ms;
     static long every = -1;
-    if (every < 0) every = getenv("D3_MEM_LOG") ? atol(getenv("D3_MEM_LOG")) : 0;
+    // (GitHub #47: a line every 10 minutes by default too, with the PC's side - a long session's log shows what grew)
+    if (every < 0) every = getenv("D3_MEM_LOG") ? atol(getenv("D3_MEM_LOG")) : 600;
     uint64_t now = SDL_GetTicks();
     if (now - last_ms < 1000) return;
     int pieces;
@@ -1762,8 +1763,16 @@ static void d3_mem_watch(void) {
     if (step || (every > 0 && now - last_log >= (uint64_t)every * 1000)) {
         if (step) high = m & ~((256ull << 20) - 1);
         last_log = now;
-        LOG("[mem] the game has %llu MB mapped (%d pieces) at %llu s\n", (unsigned long long)(m >> 20), pieces,
-            (unsigned long long)(now / 1000));
+        char pc[160] = "";
+#ifdef _WIN32
+        extern void plat_mem_info(uint64_t *priv, uint64_t *heap, uint64_t *commit, uint64_t *limit);
+        uint64_t pv, hp, cm, lm;
+        plat_mem_info(&pv, &hp, &cm, &lm);
+        snprintf(pc, sizeof pc, "; process %llu MB (C heap %llu MB), PC commit %llu of %llu MB", (unsigned long long)(pv >> 20),
+                 (unsigned long long)(hp >> 20), (unsigned long long)(cm >> 20), (unsigned long long)(lm >> 20));
+#endif
+        LOG("[mem] the game has %llu MB mapped (%d pieces) at %llu s%s\n", (unsigned long long)(m >> 20), pieces,
+            (unsigned long long)(now / 1000), pc);
     }
     // D3_HEAP_LOG=<seconds> (GitHub #28: "Unable to allocate 4467520 bytes" after 20 min in a town, 2.6 GB mapped as
     // always): the game's heap manager (main+0x1a50690; its allocator main+0xa36e20 takes heap +0x58 when none is

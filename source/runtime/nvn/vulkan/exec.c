@@ -1022,6 +1022,14 @@ static NvnProgram *bind_program_stages(NvnProgram *p, uint32_t bits) {
     for (int i = 0; i < sep_n; i++)
         if (!memcmp(sep_cache[i].code, code, sizeof code)) return sep_cache[i].p;
     NvnProgram *m = calloc(1, sizeof *m);
+    if (!m) {  // (GitHub #47: the PC's memory ran out after a long session - this crashed; now the draws skip and it says so)
+        static int warned;
+        if (!warned++) {
+            extern void vk_log_out_of_memory(const char *where);
+            vk_log_out_of_memory("separate-stage program");
+        }
+        return NULL;
+    }
     for (int i = 0; i < 6; i++) {
         if (!code[i]) continue;
         m->stages[i] = sep_bound[i]->stages[i];
@@ -8122,4 +8130,17 @@ void backend_execute(uint64_t handle) {
     if (sync_submit < 0) sync_submit = getenv("LARECOMP_SYNC_SUBMIT") ? 1 : 0;
     if (sync_submit) renderer_flush();
     else renderer_submit();
+}
+
+// (GitHub #47) An allocation failed: the PC's memory is used up. Logged once with what the process and the PC had.
+void vk_log_out_of_memory(const char *where) {
+    char pc[200] = "";
+#ifdef _WIN32
+    extern void plat_mem_info(uint64_t *priv, uint64_t *heap, uint64_t *commit, uint64_t *limit);
+    uint64_t pv, hp, cm, lm;
+    plat_mem_info(&pv, &hp, &cm, &lm);
+    snprintf(pc, sizeof pc, ": process %llu MB (C heap %llu MB), PC commit %llu of %llu MB", (unsigned long long)(pv >> 20),
+             (unsigned long long)(hp >> 20), (unsigned long long)(cm >> 20), (unsigned long long)(lm >> 20));
+#endif
+    LOG("[mem] OUT OF MEMORY (%s)%s - the PC's memory (RAM + page file) is used up\n", where, pc);
 }

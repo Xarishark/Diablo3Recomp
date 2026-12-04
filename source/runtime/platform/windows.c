@@ -1001,3 +1001,25 @@ bool plat_onedrive_synced(const char *dir) {
 
 // End the process at once, skipping DLL teardown (from an atexit handler, after flushing). Exit status 0.
 void plat_terminate(void) { publish_log(); TerminateProcess(GetCurrentProcess(), 0); }
+
+// (GitHub #47) The process's memory for the log: private bytes (all it has committed), the C heap's committed part
+// (malloc), and the whole system's commit charge against its limit (RAM + page file) - a crash after a long session
+// with "out of memory" shows which of them ran out.
+#include <psapi.h>
+void plat_mem_info(uint64_t *priv, uint64_t *heap, uint64_t *commit, uint64_t *limit) {
+    *priv = *heap = *commit = *limit = 0;
+    PROCESS_MEMORY_COUNTERS_EX pm = {.cb = sizeof pm};
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof pm)) *priv = pm.PrivateUsage;
+    PERFORMANCE_INFORMATION pi = {.cb = sizeof pi};
+    if (K32GetPerformanceInfo(&pi, sizeof pi)) {
+        *commit = (uint64_t)pi.CommitTotal * pi.PageSize;
+        *limit = (uint64_t)pi.CommitLimit * pi.PageSize;
+    }
+    typedef struct { DWORD cb; SIZE_T allocated, committed, reserved, overhead; } HS;
+    typedef BOOL (WINAPI *HeapSummaryFn)(HANDLE, DWORD, HS *);
+    static HeapSummaryFn hsum;
+    static bool looked;
+    if (!looked) looked = true, hsum = (HeapSummaryFn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "HeapSummary");
+    HS s = {.cb = sizeof s};
+    if (hsum && hsum(GetProcessHeap(), 0, &s)) *heap = s.committed;
+}

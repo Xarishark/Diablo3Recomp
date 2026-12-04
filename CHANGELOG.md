@@ -2,6 +2,15 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.25 (2026-12-04)
+- Fixed a crash when the PC's memory runs out after a long session (seen after almost 2 hours of farming a goblin
+  Vision with hundreds of items): the graphics thread used a memory request that had failed. It now skips that
+  step and writes "OUT OF MEMORY" in lasrecomp.log, with how much memory the game and the whole PC were using. (#47)
+- lasrecomp.log now notes the game's and the PC's memory use every 10 minutes, so a long session's log shows what
+  grew.
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.24 below.
+
 ## v1.3.24 (2026-12-04)
 - New: **PC Settings > Video > Ambient Occlusion** (Off / Low / High, off by default). Adds soft shadows where
   things meet: along the bottom of walls, in corners, around rocks, under characters. The Switch version draws no
