@@ -1894,7 +1894,8 @@ static void quit_save_pump(Cpu *c) {
     *c = saved;
     atomic_store(&g_quit_save, 2);
 }
-void d3_save_before_quit(void) {
+// pump: keep the window's events flowing while waiting (not from inside a window message: d3_save_before_shutdown)
+static void save_before_quit(bool pump) {
     if (!game_is_d3() || getenv("D3_NO_QUIT_SAVE")) return;
     static _Atomic bool busy;
     if (atomic_exchange(&busy, true)) return;
@@ -1902,7 +1903,7 @@ void d3_save_before_quit(void) {
     unsigned jobs0 = g_save_jobs, commits0 = fs_save_commits();
     uint64_t t0 = SDL_GetTicks();
     atomic_store(&g_quit_save, 1);
-    while (atomic_load(&g_quit_save) != 2 && SDL_GetTicks() - t0 < 2000) { SDL_PumpEvents(); SDL_Delay(5); }
+    while (atomic_load(&g_quit_save) != 2 && SDL_GetTicks() - t0 < 2000) { if (pump) SDL_PumpEvents(); SDL_Delay(5); }
     if (atomic_exchange(&g_quit_save, 0) != 2) {
         LOG("[quit] the game did not answer: quitting without saving\n");
         atomic_store(&busy, false);
@@ -1910,16 +1911,50 @@ void d3_save_before_quit(void) {
     }
     unsigned jobs = g_save_jobs - jobs0;
     if (!jobs) { LOG("[quit] nothing to save (not in a game)\n"); atomic_store(&busy, false); return; }
-    while (fs_save_commits() - commits0 < jobs && SDL_GetTicks() - t0 < 10000) { SDL_PumpEvents(); SDL_Delay(5); }
+    while (fs_save_commits() - commits0 < jobs && SDL_GetTicks() - t0 < 10000) { if (pump) SDL_PumpEvents(); SDL_Delay(5); }
     unsigned done = fs_save_commits() - commits0;
     LOG("[quit] saved the game first: %u of %u save%s written in %llu ms\n", done < jobs ? done : jobs, jobs,
         jobs == 1 ? "" : "s", (unsigned long long)(SDL_GetTicks() - t0));
     atomic_store(&busy, false);
 }
+void d3_save_before_quit(void) { save_before_quit(true); }
+// Windows shutting down, restarting or signing out with the game open (polish pass): Windows sends the window
+// WM_ENDSESSION and ends the process soon after it returns - the SDL quit event never got handled, so nothing since
+// the last new area was saved. Called from inside that message (platform/windows.c plat_on_session_end).
+void d3_save_before_shutdown(void) {
+    if (!game_is_d3()) return;
+    LOG("[quit] Windows is shutting down / signing out: saving the game first\n");
+    save_before_quit(false);
+}
+
+// Autosave (polish pass; GitHub #47: a crash after 2 hours of farming lost the last 5-10 minutes). The game saves only
+// when the hero enters a new area and on its own Quit, so a crash, a killed process or a power cut lost everything since
+// the last new area - in one long bounty, Vision or rift level that can be a lot. Every D3_AUTOSAVE_MIN minutes of play
+// (default 5, 0 = off) the save the game's own "save every player" makes (main+0x7ef90: main+0x4afb0(player, 0x20000)).
+// Not 0x40000, the Quit's flag: after that one main+0x4b174 sets player+0xdd1c and the game makes no more saves.
+enum { SAVE_AUTO = 0x20000 };
+static void autosave_pump(Cpu *c) {
+    static double every_ms = -1;
+    if (every_ms < 0) every_ms = (getenv("D3_AUTOSAVE_MIN") ? atof(getenv("D3_AUTOSAVE_MIN")) : 5.0) * 60000.0;
+    if (every_ms <= 0 || atomic_load(&g_quit_save)) return;
+    static uint64_t last;
+    uint64_t now = SDL_GetTicks();
+    if (!last || (double)(now - last) < every_ms) { if (!last) last = now; return; }
+    last = now;
+    static Cpu saved;
+    saved = *c;
+    unsigned jobs0 = g_save_jobs, players = 0;
+    for (uint32_t i = 0; i < 4; i++)
+        if (gcall3(c, F_PLAYER_BY_INDEX, i, 0, 0)) { players++; gcall3(c, F_SAVE_PLAYER, i, SAVE_AUTO, 0); }
+    *c = saved;
+    if (players) LOG("[save] autosave: %u save%s queued (%llu ms)\n", g_save_jobs - jobs0, g_save_jobs - jobs0 == 1 ? "" : "s",
+                     (unsigned long long)(SDL_GetTicks() - now));
+}
 
 void d3_mods_pump(Cpu *c) {
     init();
     quit_save_pump(c);
+    autosave_pump(c);
     d3_mem_watch();
     if (g_cheats & D3C_AMIIBO) amiibo_cooldown();
     if (!g_season && !g_buffs && !g_cr) return;

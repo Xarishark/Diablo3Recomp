@@ -2,6 +2,22 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.26 (2026-12-04)
+- **Memory no longer climbs during long sessions.** Diablo III hands memory back all the time, but those pages stayed
+  with the game, so its RAM use grew by about 1 GB every half hour of rifts until a PC with 8-16 GB ran out (the
+  crash in #47). Memory the game hands back now goes back to Windows. In a 40-minute rift test the game grew by
+  0.2 GB instead of 0.8 GB (what is left is the game filling its own asset cache, which has a limit).
+- **Autosave every 5 minutes.** The game itself only saves when you enter a new area and when you quit, so a crash,
+  a closed process or a power cut lost everything since then (#47 lost 5-10 minutes). It now also saves every 5
+  minutes of play (the same save the game makes itself, takes about 1 ms).
+- **Shutting down, restarting or signing out of Windows with the game open now saves first.** Before, Windows closed
+  the game without a save, and everything since the last new area (skills, items, artisans) was lost.
+- **PC Settings changes are kept when you close the game with the menu still open.** They were only saved when the
+  menu closed. larecomp.ini is also written so that a crash in the middle of saving can no longer leave it empty.
+- lasrecomp.log no longer fills with the game's once-a-second microphone check (about 25,000 lines in 2 hours).
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.25 below.
+
 ## v1.3.25 (2026-12-04)
 - Fixed a crash when the PC's memory runs out after a long session (seen after almost 2 hours of farming a goblin
   Vision with hundreds of items): the graphics thread used a memory request that had failed. It now skips that

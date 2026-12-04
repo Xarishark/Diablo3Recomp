@@ -134,6 +134,15 @@ void plat_commit(uint64_t addr, uint64_t size) {
                 (unsigned long long)size, GetLastError());
 }
 
+// (polish pass: memory grew all session long) Diablo III's SDK maps and unmaps its memory all the time, and the page
+// arena places each new block first-fit somewhere else in the 8 GB alias region: unmapped pages stayed committed, so the
+// process held every address ever used - about 1 GB more each half hour of rifts, until a PC with 8-16 GB ran out (#47).
+void plat_decommit(uint64_t addr, uint64_t size) {
+    uint64_t a = (addr + 0xFFF) & ~0xFFFull, e = (addr + size) & ~0xFFFull;
+    if (e <= a || a < g_lo || e > g_hi) return;
+    VirtualFree((void *)(uintptr_t)a, e - a, MEM_DECOMMIT);
+}
+
 int plat_protect(uint64_t addr, uint64_t size, int prot) {
     DWORD p = prot == PLAT_PROT_NONE ? PAGE_NOACCESS : prot == PLAT_PROT_READ ? PAGE_READONLY : PAGE_READWRITE, old;
     if (addr >= g_lo && addr < g_hi) plat_commit(addr, size);
@@ -1001,6 +1010,26 @@ bool plat_onedrive_synced(const char *dir) {
 
 // End the process at once, skipping DLL teardown (from an atexit handler, after flushing). Exit status 0.
 void plat_terminate(void) { publish_log(); TerminateProcess(GetCurrentProcess(), 0); }
+
+// Shutdown, restart or sign-out with the game window open: Windows sends WM_QUERYENDSESSION, then WM_ENDSESSION, and
+// may end the process as soon as WM_ENDSESSION returns - SDL only queues a quit event, which is never handled. cb runs
+// inside WM_ENDSESSION (shutdown going ahead), once, on the window's thread; Windows waits for it (a few seconds).
+static WNDPROC session_prev;
+static void (*session_cb)(void);
+static LRESULT CALLBACK session_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_ENDSESSION && w && session_cb) {
+        void (*cb)(void) = session_cb;
+        session_cb = NULL;
+        cb();
+    }
+    return CallWindowProcW(session_prev, h, m, w, l);
+}
+void plat_on_session_end(void *hwnd, void (*cb)(void)) {
+    if (!hwnd || session_prev) return;
+    session_cb = cb;
+    session_prev = (WNDPROC)SetWindowLongPtrW((HWND)hwnd, GWLP_WNDPROC, (LONG_PTR)session_wndproc);
+    if (!session_prev) session_cb = NULL;
+}
 
 // (GitHub #47) The process's memory for the log: private bytes (all it has committed), the C heap's committed part
 // (malloc), and the whole system's commit charge against its limit (RAM + page file) - a crash after a long session

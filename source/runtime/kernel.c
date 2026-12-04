@@ -972,6 +972,11 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
         break;
     case 0x2D:  // UnmapPhysicalMemory(addr, size)
         region_remove_range(x[0], x[1]);
+        {   // (its pages back to the OS: platform.h. LARECOMP_KEEP_UNMAPPED=1: kept committed, as before)
+            static int keep = -1;
+            if (keep < 0) keep = getenv("LARECOMP_KEEP_UNMAPPED") && atoi(getenv("LARECOMP_KEEP_UNMAPPED"));
+            if (!keep) plat_decommit(x[0], x[1]);
+        }
         x[0] = R_OK;
         break;
     case 0x34: x[0] = svc_wait_for_address(x[0], (uint32_t)x[1], (int32_t)x[2], (int64_t)x[3]); break;

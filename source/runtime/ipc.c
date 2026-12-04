@@ -16,8 +16,15 @@ __attribute__((section(".svc$a"), used)) static const ServiceDef __start_service
 __attribute__((section(".svc$z"), used)) static const ServiceDef __stop_services[1];
 #endif
 
+// Services a game opens, polls and closes again all session long (Diablo III: the microphone, audin:u, about once a
+// second - 4 log lines each time, 25,000 lines in a 2-hour log): only its first 80 lines. (polish pass)
+static bool ipc_quiet(const char *name) {
+    static unsigned audin;
+    return name && !strcmp(name, "audin:u") && ++audin > 80;
+}
+
 static void stub_handler(Service *s, IpcReq *req, IpcResp *resp) {
-    LOG("[ipc] STUB %s cmd %u (in %u bytes, x%d a%d b%d c%d) -> ok\n", s->name, req->cmd, req->data_size, req->nx,
+    if (!ipc_quiet(s->name)) LOG("[ipc] STUB %s cmd %u (in %u bytes, x%d a%d b%d c%d) -> ok\n", s->name, req->cmd, req->data_size, req->nx,
         req->na, req->nb, req->nc);
     resp->result = 0;
     resp_size(resp, 0x40);  // zeroed outputs
@@ -36,7 +43,7 @@ Service *service_lookup(const char *name) {
     __asm__("" : "+r"(start), "+r"(stop));  // separate objects: keep the compiler from reasoning about them
     for (const ServiceDef *d = start; d < stop; d++)
         if (d->name && !strcmp(d->name, name)) return service_new(name, d->handler, NULL);
-    LOG("[ipc] no HLE implementation for service '%s', using logging stub\n", name);
+    if (!ipc_quiet(name)) LOG("[ipc] no HLE implementation for service '%s', using logging stub\n", name);
     return service_new(name, stub_handler, NULL);
 }
 
@@ -69,7 +76,7 @@ SERVICE("sm:", sm_handler) {
     case 1: {  // GetServiceHandle(name)
         char name[9] = {0};
         memcpy(name, req->data, 8);
-        LOG("[sm] GetService %s\n", name);
+        if (!ipc_quiet(name)) LOG("[sm] GetService %s\n", name);
         ipc_return_object(resp, service_lookup(name));
         break;
     }
@@ -135,7 +142,7 @@ int ipc_handle_request(Cpu *c, uint32_t handle) {
     }
 
     if (req.type == 2) {  // close
-        LOG("[ipc] close session %s (handle %x)\n", sess->svc->name, handle);
+        if (!ipc_quiet(sess->svc->name)) LOG("[ipc] close session %s (handle %x)\n", sess->svc->name, handle);
         if (!sess->domain) service_release(sess->svc);  // (a domain's objects stay: closed one by one)
         return 0;
     }
@@ -176,7 +183,7 @@ int ipc_handle_request(Cpu *c, uint32_t handle) {
         target->handler(target, &req, &resp);
     } else if (req.type == 5 || req.type == 7) {  // control
         req.cmd = *(uint32_t *)(payload + 8);
-        LOG("[ipc] control %u on %s (handle %x)\n", req.cmd, sess->svc->name, handle);
+        if (!ipc_quiet(sess->svc->name)) LOG("[ipc] control %u on %s (handle %x)\n", req.cmd, sess->svc->name, handle);
         switch (req.cmd) {
         case 0:  // ConvertCurrentObjectToDomain
             sess->domain = calloc(1, sizeof(Domain));

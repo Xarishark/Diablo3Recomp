@@ -4,6 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "hle.h"
 #include "input_bind.h"
@@ -309,9 +314,31 @@ void settings_load(void) {
     LOG("[settings] loaded %s\n", SETTINGS_FILE);
 }
 
+// Written to <file>.tmp and then moved over larecomp.ini in one step (polish pass): written in place, a crash, a power
+// cut or a full disk mid-write left a cut-off or empty file, and every setting (cheats, display, bindings) went back to
+// its default at the next start. Two threads saving at once take turns.
+static bool settings_write(const char *path);
 void settings_save(void) {
-    FILE *f = fopen(SETTINGS_FILE, "w");
-    if (!f) { LOG("[settings] cannot write %s\n", SETTINGS_FILE); return; }
+    static atomic_flag busy = ATOMIC_FLAG_INIT;
+    while (atomic_flag_test_and_set(&busy)) {}
+    char tmp[1200];
+    snprintf(tmp, sizeof tmp, "%s.tmp", SETTINGS_FILE);
+    if (settings_write(tmp)) {
+#ifdef _WIN32
+        bool moved = MoveFileExA(tmp, SETTINGS_FILE, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+        bool moved = rename(tmp, SETTINGS_FILE) == 0;
+#endif
+        if (!moved) {  // (larecomp.ini held open by another program: written in place, as before)
+            remove(tmp);
+            if (!settings_write(SETTINGS_FILE)) LOG("[settings] cannot write %s\n", SETTINGS_FILE);
+        }
+    } else if (!settings_write(SETTINGS_FILE)) LOG("[settings] cannot write %s\n", SETTINGS_FILE);
+    atomic_flag_clear(&busy);
+}
+static bool settings_write(const char *path) {
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
     fprintf(f, "# LAS Recomp settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
     fprintf(f, "fullscreen = %d\n", g_settings.display_mode != DISPLAY_WINDOWED);
@@ -391,5 +418,8 @@ void settings_save(void) {
     fprintf(f, "rando_seed = %s\n", g_settings.rando_seed);
     if (g_settings.rando_options[0]) fprintf(f, "rando_options = %s\n", g_settings.rando_options);
     if (g_settings.player_name[0]) fprintf(f, "player_name = %s\n", g_settings.player_name);
-    fclose(f);
+    bool ok = !ferror(f) && fflush(f) == 0;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) remove(path);
+    return ok;
 }

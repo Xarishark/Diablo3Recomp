@@ -1412,6 +1412,16 @@ static void quick_exit_handler(void) {
     plat_terminate();
 #endif
 }
+#ifdef _WIN32
+// Windows shutting down / signing out with the game open (platform/windows.c plat_on_session_end): PC Settings' changes
+// if it is still open, and Diablo III's save, before Windows ends the process
+static void session_end(void) {
+    if (menu_is_open()) settings_save();
+    extern void d3_save_before_shutdown(void);
+    d3_save_before_shutdown();
+}
+#endif
+
 
 void ui_window_init(void) {
     if (window) return;
@@ -1449,6 +1459,13 @@ void ui_window_init(void) {
     window = SDL_CreateWindow("Diablo III (native)", win_w, win_h, wflags);
     if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
     rt_window_icon(window);
+#ifdef _WIN32
+    {   // (Windows shutting down / signing out with the game open: Diablo III saves first - d3_mods.c)
+        extern void plat_on_session_end(void *hwnd, void (*cb)(void));
+        plat_on_session_end(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL),
+                            session_end);
+    }
+#endif
     // the Display mode applies before the window is first seen (not only once the game runs); test windows stay windows
     { extern void ui_apply_display_mode(SDL_Window *w); ui_apply_display_mode(window); }
     create_instance();
@@ -1543,6 +1560,7 @@ int ui_run(void) {
             if (e.type == SDL_EVENT_QUIT) {
                 input_rumble_stop();
                 input_led_stop();
+                if (menu_is_open()) settings_save();  // (closed with PC Settings still open: its changes, as closing it would)
                 extern void d3_save_before_quit(void);  // (Diablo III: the save its own Quit makes, first - GitHub #43)
                 d3_save_before_quit();
                 LOG("window closed\n");

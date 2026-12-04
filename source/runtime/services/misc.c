@@ -17,7 +17,11 @@ static void pctl_service(Service *s, IpcReq *req, IpcResp *resp) {
     switch (req->cmd) {
     case 1031: case 1035: case 1018: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;  // restrictions off
     case 1032: OUT(uint32_t, 0) = 0; resp_size(resp, 4); break;
-    default: LOG("[pctl] IParentalControlService cmd %u (ok)\n", req->cmd); resp_size(resp, 0x10);
+    default: {  // (Diablo III asks one of these about once a second: logged the first 20 times)
+        static unsigned n;
+        if (++n <= 20) LOG("[pctl] IParentalControlService cmd %u (ok)\n", req->cmd);
+        resp_size(resp, 0x10);
+    }
     }
 }
 
