@@ -8,7 +8,11 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
-## What's new in v1.3.22 (2026-12-03)
+## What's new in v1.3.23 (2026-12-04)
+- amiibo Portal item: no new copy at every start when yours is in the stash. (#46)
+- (v1.3.22) Everything below.
+
+### v1.3.22 (2026-12-03)
 - Mods: Transmog Ethereal Items works now (ethereal weapons list looks at the Mystic). (#40)
 - Skills page: the skill ring names the same buttons as the HUD (a skill on RB no longer shows "LT"). (#44)
 - The first start after updating builds the changed part of the game code (quick).

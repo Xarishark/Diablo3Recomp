@@ -2,6 +2,13 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.23 (2026-12-04)
+- **amiibo Portal item no longer comes back.** Since v1.3.16 a hero without an amiibo Portal item gets one, but the
+  check only looked in the bag. A portal kept in the stash wasn't seen, so a new one was added at every start. The
+  check now also looks in the stash and on the hero. Extra copies you already have can be dropped or kept. (#46)
+- No game code rebuild: updating is quick.
+- Also has everything in v1.3.22 below.
+
 ## v1.3.22 (2026-12-03)
 - Mods: **Transmog Ethereal Items** now really works. Ethereal items carry a second "no transmog" mark that the
   Mystic also checks, so their look list stayed empty. With the mod on, an ethereal weapon such as Bartuc's

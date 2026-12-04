@@ -310,15 +310,44 @@ enum { F_GBENUM = 0x6cb880, F_GBPOOL = 0x6cbda0, F_COSTYPE = 0x4b1790, F_LEARN =
 enum { F_SNO_OF = 0x748450, S_AMIIBO_PORTAL = 0xe6d9ff, F_FIND_ITEM = 0x48ee90, F_QUICK_ITEM = 0x890b10,
        F_PICKUP = 0x490f90 };
 #define GBID_AMIIBO_PORTAL 0x91fc80b3u
+// (GitHub #46) main+0x48ee90 looks only in the bag (inventory slot 0), so a portal put in the stash got a new one at
+// every start. Its walker main+0x48c810(ACD *, slot, 6, callback main+0x48ef50, ctx {u64 count, u32 actor SNO, u32
+// item id}) is called here for the bag, the equipment slots and the shared stash (slot 0xf, d3hack
+// SLOT_PLAYER_SHARED_STASH) - every player slot but the buyback list (0xe).
+enum { F_INV_WALK = 0x48c810, F_INV_MATCH = 0x48ef50 };
+static uint32_t amiibo_portal_find(Cpu *c, uint32_t acd_id, uint32_t sno, int *slot_out, uint64_t *count_out) {
+    uint64_t pacd = gcall3(c, F_ACDGET, acd_id, 0, 0);
+    if (!pacd) return 0xffffffffu;
+    static uint32_t ctx[4];  // {count lo, count hi, actor SNO, item id}
+    uint32_t first = 0xffffffffu;
+    uint64_t total = 0;
+    for (int slot = 0; slot <= 0x10; slot++) {
+        if (slot == 0xe) continue;
+        ctx[0] = ctx[1] = 0, ctx[2] = sno, ctx[3] = 0xffffffffu;
+        c->x[3] = MAIN + F_INV_MATCH, c->x[4] = (uint64_t)(uintptr_t)ctx;
+        gcall3(c, F_INV_WALK, pacd, (uint64_t)slot, 6);
+        uint64_t n = ctx[0] | (uint64_t)ctx[1] << 32;
+        if (ctx[3] != 0xffffffffu) {
+            if (getenv("D3_MODS_LOG")) LOG("[d3mods] amiibo Portal: slot %d holds %llu (item %#x)\n", slot,
+                                           (unsigned long long)(n ? n : 1), ctx[3]);
+            total += n ? n : 1;
+            if (first == 0xffffffffu) first = ctx[3], *slot_out = slot;
+        }
+    }
+    *count_out = total;
+    return first;
+}
 static void amiibo_portal_give(Cpu *c, uint32_t acd_id) {
     if (!g_settings.d3_amiibo || getenv("D3_NO_AMIIBO_GIFT")) return;
     uint32_t sno = (uint32_t)gcall3(c, F_SNO_OF, 1, MAIN + S_AMIIBO_PORTAL, 0);
     if (sno == 0xffffffffu || !sno) { LOG("[d3mods] amiibo Portal: no actor Amiibo_Portal_Device\n"); return; }
     static uint32_t found;
-    found = 0xffffffffu;
-    gcall3(c, F_FIND_ITEM, acd_id, sno, (uint64_t)(uintptr_t)&found);
+    int slot = -1;
+    uint64_t count = 0;
+    found = amiibo_portal_find(c, acd_id, sno, &slot, &count);
     if (found != 0xffffffffu) {
-        LOG("[d3mods] amiibo Portal: the hero has one (item %#x)\n", found);
+        LOG("[d3mods] amiibo Portal: the hero has one (item %#x, %s, %llu in all)\n", found,
+            slot == 0 ? "bag" : slot == 0xf ? "stash" : "equipped", (unsigned long long)count);
         return;
     }
     static uint32_t handle[2];
