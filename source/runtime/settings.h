@@ -40,6 +40,7 @@ typedef struct {
     int game_fxaa;       // Diablo III: the game's own FXAA pass (1 on, 0 off: crisper; exec.c)
     int frame_rate;      // Diablo III: frames a second the present paces to (60 / 120 / 240; nvn/objects.c)
     int hd_textures;     // Diablo III: upscaled replacements from the hdtex folder (runtime/nvn/vulkan/textures.c)
+    int d3_zoom;         // Diablo III: camera zoom-out in percent, 100..140 (100 = the Switch's; hle/d3_mods.c zoom_pump, GitHub #49)
     int gtao;            // Diablo III: ambient occlusion added over the world (0 off, 1 low, 2 high; nvn/vulkan/exec.c gtao_*)
     float volume;        // master volume, 1 = 100%
     float music_volume;  // (Diablo III) the game's Music channel group, 1 = its own level (hle/d3_volume.c)

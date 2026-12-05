@@ -93,12 +93,20 @@ MOD_VARIANTS = {
     0x6a265c: (0xbc685928, [0x1e2e1008]),   # gem100: legendary gem upgrade chance -> 1.0
     0x349ba8: (0xbd406662, [(1, '{ union { uint32_t u; float f; } e = {LD32(c->x[19] + 0x64ull)}, '
                                 'd = {LD32(c->x[19] + 0x68ull)}; '
-                                'c->v[2] = (!LD32(c->x[19] + 0x6cull) && d.f > e.f) ? d.u : e.u; }')]),
+                                'uint64_t cb_ = LD64(c->x[19] + 0xd0ull); '
+                                'if (!LD32(c->x[19] + 0x6cull) && e.f > 0.0f && d.f > e.f && '
+                                '(cb_ == 0x700019dab0ull || cb_ == 0x700019dc60ull)) e.u = d.u; '
+                                'c->v[2] = e.u; }')]),
                                              # gemfast: the UI's animation update (main+0x349b30: elapsed +0x64, length
-                                             #   +0x68, looping +0x6c) - a one-shot animation is at its end at once (the
-                                             #   gem upgrade's too). d3hack's elapsed = 1.0 left animations longer than
-                                             #   1 s stuck: the HUD's button letters stayed dark after a skill change
-                                             #   (GitHub #41)
+                                             #   +0x68, looping +0x6c, end callback +0xd0). Only the gem upgrade window's
+                                             #   step animations end at once: the ones whose end callback is that
+                                             #   window's next step (main+0x19dab0 / 0x19dc60, set at 0x19d59c /
+                                             #   0x19dc40 - the window that plays GlobalSNO 0x13c, the gem upgrade
+                                             #   sound). From their second frame, so the start call (0x349bf0) still
+                                             #   happens. Every other UI animation runs as usual: d3hack's elapsed =
+                                             #   1.0 for all froze ones longer than 1 s (HUD button letters dark,
+                                             #   GitHub #41), and v1.3.18's "every one-shot ends at once" emptied the
+                                             #   Challenge / Reward popups (picture and text gone, GitHub #50)
     0x7dfa58: (0x2a0003f6, [(1, 'c->x[22] = (uint32_t)c->x[0]; c->x[0] = 150; '
                                 'c->x[23] = (uint32_t)(150u - (uint32_t)c->x[22]);')]),
                                              # gem150: upgrades left = 150 - the gem's level (d3hack's code cave)

@@ -2,6 +2,17 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## v1.3.27 (2026-12-05)
+- **Challenge and Reward popups show their picture and text again with the Fast Gem Upgrades cheat on.** Since
+  v1.3.18 that cheat ended every one-time animation of the interface at once, so the popups at the bottom of the
+  screen (Challenge done, Reward unlocked: sigils, shapes, accents...) only showed the empty gold frame. Now only the
+  gem upgrade window's animations are sped up; every other animation runs as usual. (#50)
+- New: PC Settings > Video > Camera zoom-out (100-140%): moves the camera back to show more around the hero, at the
+  same angle; the interface keeps its size. 100% is the Switch's camera, about 120% is as far as the PC version's.
+  Works at once, no restart. (#49)
+- After updating, the first start builds the game code again, once (only the changed part: quick).
+- Also has everything in v1.3.26 below.
+
 ## v1.3.26 (2026-12-04)
 - **Memory no longer climbs during long sessions.** Diablo III hands memory back all the time, but those pages stayed
   with the game, so its RAM use grew by about 1 GB every half hour of rifts until a PC with 8-16 GB ran out (the

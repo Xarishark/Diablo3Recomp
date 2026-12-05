@@ -1951,10 +1951,98 @@ static void autosave_pump(Cpu *c) {
                      (unsigned long long)(SDL_GetTicks() - now));
 }
 
+// Camera zoom-out (GitHub #49; PC Settings > Video > Camera zoom-out, settings d3_zoom 100..140, live). From Diablo III
+// Mobile's dm/host/hle_d3_zoom.c (GPL-2.0, same game build): the gameplay camera's place comes from the Observer assets,
+// not code. Every frame the camera copies the asset's eye offset V0 (+0x30) and look-at offset V1 (+0x3c) relative to
+// the hero (main+0x26c0f0). V0 = V1 + (V0_orig - V1) x k moves the camera back along its own line: same pitch, same
+// framing, same FOV. consoleObserver 0x42d, consoleObserverRetro 0x42f, console_wide 0x433, console_wide_retro 0x434;
+// scripted cameras and the PC observer 0x42c (the server's view radius) are left alone. Lookups are the game's own fast
+// paths done as plain reads (GlobalSNOGet main+0x4e5f50, SNOGet main+0x6c4a40; NULL = not loaded yet). An asset that
+// was reloaded (its V0 is no longer what we wrote) counts as the new original. About once a second, at once on a change.
+enum { ZD_GOT_GLOBALS = 0x114a840, ZD_GLOBALS_SNO = 0x1100, ZD_GOT_MGR = 0x114cdf0, ZD_GOT_SNO_COUNT = 0x11572e8,
+       ZD_GOT_SNO_INDEX = 0x11572f0, ZD_GLOBALSNOGET = 0x4e5f50, ZD_SNOGET = 0x6c4a40, ZD_COPY = 0x26c0f0 };
+static const uint32_t k_zd_globalsnoget[8] = {0x3100041f, 0x540000e0, 0xb0006328, 0xf9442108, 0xf9488108, 0xf9400108, 0x8b20d108, 0xb9400900};
+static const uint32_t k_zd_snoget[17] = {0xf0005488, 0xf9417508, 0xb9400108, 0x6b01011f, 0x540001c9, 0xf0005488, 0xf9417908, 0xf9400108,
+    0xb8615908, 0x3100051f, 0x54000100, 0xf9401009, 0xf9409129, 0x92404508, 0xab081128, 0x54000060, 0xf9400500};
+static const uint32_t k_zd_copy[16] = {0xb9401408, 0xb9004668, 0xb9401c08, 0xb9004e68, 0xb9401808, 0xb9005268, 0xb9403008, 0xb9005668,
+    0xb9403408, 0xb9005a68, 0xb9403808, 0xb9005e68, 0xb9403c08, 0xb9006268, 0xb9404008, 0xb9006668};  // main+0x26c124..: the asset's +0x14..+0x40
+static const struct { uint32_t id; const char *name; } k_zd_obs[] = {
+    {0x42d, "consoleObserver"}, {0x42f, "consoleObserverRetro"}, {0x433, "console_wide"}, {0x434, "console_wide_retro"}};
+enum { ZD_NOBS = sizeof k_zd_obs / sizeof k_zd_obs[0] };
+static struct { uint8_t *data; float v0[3], dist, last[3]; int have, logged; } g_zd[ZD_NOBS];
+
+static uint64_t zd_r64(uint64_t a) { return a ? *(const volatile uint64_t *)(uintptr_t)a : 0; }
+static uint32_t zd_sno(uint32_t id) {
+    uint64_t g = zd_r64(MAIN + ZD_GOT_GLOBALS), q = g ? zd_r64(g + ZD_GLOBALS_SNO) : 0, t = q ? zd_r64(q) : 0;
+    return t ? *(const volatile uint32_t *)(uintptr_t)(t + (uint64_t)id * 16 + 8) : 0;
+}
+static uint8_t *zd_data(uint32_t sno) {
+    if (!sno || sno == 0xffffffffu) return NULL;
+    uint64_t cntp = zd_r64(MAIN + ZD_GOT_SNO_COUNT), idxp = zd_r64(MAIN + ZD_GOT_SNO_INDEX), mgrp = zd_r64(MAIN + ZD_GOT_MGR);
+    uint64_t mgr = mgrp ? zd_r64(mgrp) : 0;
+    if (!cntp || !idxp || !mgr || sno >= *(const volatile uint32_t *)(uintptr_t)cntp) return NULL;
+    uint64_t arr = zd_r64(idxp);
+    if (!arr) return NULL;
+    uint32_t i = ((const volatile uint32_t *)(uintptr_t)arr)[sno];
+    if (i == 0xffffffffu) return NULL;
+    uint64_t t = zd_r64(mgr + 0x20), tab = t ? zd_r64(t + 0x120) : 0;
+    if (!tab) return NULL;
+    uint8_t *d = (uint8_t *)(uintptr_t)zd_r64(tab + (uint64_t)(i & 0x3ffff) * 16 + 8);
+    return d && *(const volatile uint32_t *)d == sno ? d : NULL;
+}
+static void zoom_pump(void) {
+    static int state;  // 0 not checked, 1 ok, -1 not this build
+    static unsigned polls;
+    static int applied = 100;
+    if (state < 0) return;
+    if (!state) {
+        if (memcmp((const void *)(uintptr_t)(MAIN + ZD_GLOBALSNOGET), k_zd_globalsnoget, sizeof k_zd_globalsnoget) ||
+            memcmp((const void *)(uintptr_t)(MAIN + ZD_SNOGET), k_zd_snoget, sizeof k_zd_snoget) ||
+            memcmp((const void *)(uintptr_t)(MAIN + ZD_COPY + 0x34), k_zd_copy, sizeof k_zd_copy)) {
+            LOG("[d3zoom] the game's camera lookups are not where they were expected: Camera zoom-out not available\n");
+            state = -1;
+            return;
+        }
+        state = 1;
+    }
+    int pct = g_settings.d3_zoom < 100 ? 100 : g_settings.d3_zoom > 140 ? 140 : g_settings.d3_zoom;
+    if (pct == applied && ++polls % 60) return;
+    if (pct != applied) LOG("[d3zoom] camera zoom-out %d%%\n", pct);
+    applied = pct;
+    if (pct == 100) {  // (never changed: the assets stay untouched)
+        int any = 0;
+        for (int n = 0; n < ZD_NOBS; n++) any |= g_zd[n].have;
+        if (!any) return;
+    }
+    const float k = (float)pct / 100.0f;
+    for (int n = 0; n < ZD_NOBS; n++) {
+        uint32_t sno = zd_sno(k_zd_obs[n].id);
+        uint8_t *d = zd_data(sno);
+        if (!d) continue;
+        float *v0 = (float *)(d + 0x30), *v1 = (float *)(d + 0x3c), *dist = (float *)(d + 0x2c);
+        if (d != g_zd[n].data || !g_zd[n].have || memcmp(v0, g_zd[n].last, sizeof g_zd[n].last)) {  // first seen / reloaded
+            float dx = v0[0] - v1[0], dy = v0[1] - v1[1], dz = v0[2] - v1[2], len2 = dx * dx + dy * dy + dz * dz;
+            if (!(len2 > 100.0f && len2 < 4000000.0f)) {
+                if (!g_zd[n].logged++) LOG("[d3zoom] observer %#x %s: eye offset not plausible, left alone\n", k_zd_obs[n].id, k_zd_obs[n].name);
+                continue;
+            }
+            g_zd[n].data = d, g_zd[n].have = 1, g_zd[n].dist = *dist;
+            memcpy(g_zd[n].v0, v0, sizeof g_zd[n].v0);
+            if (!g_zd[n].logged++)
+                LOG("[d3zoom] observer %#x %s: eye (%.2f, %.2f, %.2f) look-at (%.2f, %.2f, %.2f) distance %.1f\n", k_zd_obs[n].id,
+                    k_zd_obs[n].name, v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], *dist);
+        }
+        for (int i = 0; i < 3; i++) v0[i] = v1[i] + (g_zd[n].v0[i] - v1[i]) * k;
+        *dist = g_zd[n].dist * k;
+        memcpy(g_zd[n].last, v0, sizeof g_zd[n].last);
+    }
+}
+
 void d3_mods_pump(Cpu *c) {
     init();
     quit_save_pump(c);
     autosave_pump(c);
+    zoom_pump();
     d3_mem_watch();
     if (g_cheats & D3C_AMIIBO) amiibo_cooldown();
     if (!g_season && !g_buffs && !g_cr) return;

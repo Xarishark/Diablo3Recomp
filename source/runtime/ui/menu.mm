@@ -838,6 +838,11 @@ static void tab_display(void) {
                        "Soft shadows where things meet: corners, under walls, between rocks (GTAO, from the "
                        "SanctuaryPort project). The Switch version has none of its own. Low: lighter, tighter "
                        "shadows. High: darker, wider. Costs some speed.");
+            // (GitHub #49: the camera moved back - hle/d3_mods.c zoom_pump, from Diablo III Mobile's hle_d3_zoom.c)
+            opt_int("Camera zoom-out", &g_settings.d3_zoom, 100, 140, 5, 100, "%d%%",
+                    "Moves the camera back to show more around the hero: the same angle, the interface keeps its "
+                    "size. 100% is the Switch's camera, about 120% is as far as the PC version's. Takes effect at "
+                    "once. More of the world on screen costs some speed.", nullptr);
         }
         if (game_is_d3()) {  // (the tester 2026-11-17: "give the player an option to extract the menu fonts from their pc copy")
             static std::atomic<int> state{0};  // 0 idle, 1 picking / reading, 2 done, 3 failed
