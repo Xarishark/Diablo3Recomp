@@ -256,6 +256,15 @@ All off by default; changes apply after a restart. Back up your saves before try
   bothers you, use 60 fps (the default).
 - A short stutter the first time a new effect appears (its shaders are prepared then and kept for next time), and
   short pauses while a new area loads.
+- **Linux / Proton with an Intel GPU: white flickering patches over the ground** with Mesa 26.x (seen on CachyOS,
+  Mesa 26.3.1). It's a bug in newer Mesa Intel Vulkan drivers (ANV); with Mesa 25.0.x the game draws fine. Workaround
+  found by a player (#37), for Arch-based distros: download an older `vulkan-intel` (25.0.5 works) from
+  https://archive.archlinux.org/packages/v/vulkan-intel/, extract it with
+  `mkdir -p ~/mesa-test && bsdtar -xf vulkan-intel-*25.0.5*.pkg.tar.zst -C ~/mesa-test`, set `library_path` in
+  `~/mesa-test/usr/share/vulkan/icd.d/intel_icd.x86_64.json` to the full path of
+  `~/mesa-test/usr/lib/libvulkan_intel.so` (written out, `/home/yourname/...`, not `~`), check it with
+  `VK_DRIVER_FILES=/home/yourname/mesa-test/usr/share/vulkan/icd.d/intel_icd.x86_64.json vulkaninfo --summary`
+  (driverVersion = 25.0.5), then add that `VK_DRIVER_FILES=...` to the game's launch options before `%command%`.
 
 ## Planned
 - Android (ARM64) build
