@@ -8,6 +8,15 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Main menu](docs/images/main_menu.jpg) | ![Overlook Road](docs/images/overlook_road.jpg) |
+| ![New Tristram](docs/images/tristram.jpg) | ![Cathedral](docs/images/cathedral.jpg) |
+
+![Fighting at the Wortham Chapel Cellar](docs/images/combat.jpg)
+
 ## What's new in v1.3.27 (2026-12-05)
 - Challenge and Reward popups show their picture and text again with Fast Gem Upgrades on. (#50)
 - New: PC Settings > Video > Camera zoom-out (100-140%) shows more around the hero. (#49)
@@ -288,6 +297,22 @@ their own licenses - most importantly **LAS Recomp**, the base of this port, whi
 
 The source contains no game code, game files, keys or game assets: the game's code is generated on each player's PC
 from their own copy.
+
+## Save editor (D3 Studio Recomp)
+
+![D3 Studio Recomp](docs/images/save_editor.png)
+
+A save editor for this recomp and for Switch saves comes with each release as an extra download, **D3StudioRecomp_v*.zip** on the [Releases](https://github.com/retrogameworld/Diablo3Recomp/releases) page.
+
+- Unzip it anywhere. It's a portable folder, so its settings stay in a `data` folder next to the exe.
+- Put the folder next to `Diablo3Recomp.exe`, or point it at your install with **Recomp Folder**, and it opens your save and finds the game's item pictures by itself.
+- Swap weapons and armor, find any item and equip it, transmog and dye, add sockets and gems, edit gold, paragon and stash space. Every save is backed up before it's written.
+- Switch saves work too (export them with JKSV, or use an emulator's save folder). The README.txt in the zip explains both ways.
+- Made for Diablo III: Eternal Collection 2.7.7. Item names and pictures are read from your own game files, and save fields it doesn't know are kept as they are.
+
+Close the game before you save changes.
+
+Based on [D3StudioFork](https://github.com/god-jester/D3StudioFork) by jester, itself based on [D3Studio](https://github.com/Tonic-Box/D3Studio-Source) by TonicBox.
 
 ## Credits
 - **d3hack** by god-jester (GPL-2.0) and **Diablo III Mobile** by Desm0nt (its 2.7.7 port; GPL-2.0) - the Mods and Video > Camera zoom-out
