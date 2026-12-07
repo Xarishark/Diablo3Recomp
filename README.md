@@ -8,16 +8,23 @@ services, the NVN graphics API, audio output, controllers, saves - are reimpleme
 **No game files are or will be included.** The game is built from the player's own legally dumped copy on their own
 machine.
 
+**Save editor included:** each release also has **D3 Studio Recomp**, a save editor for this recomp and for Switch saves
+(swap gear, find any item, transmog, sockets and gems, gold, paragon, stash space). Download
+**D3StudioRecomp_v*.zip** from the [Releases](https://github.com/retrogameworld/Diablo3Recomp/releases) page; details in
+[Save editor](#save-editor-d3-studio-recomp) below. Based on [D3StudioFork](https://github.com/god-jester/D3StudioFork) by jester.
+
 ## Screenshots
 
-| | |
-|---|---|
-| ![Main menu](docs/images/main_menu.jpg) | ![Overlook Road](docs/images/overlook_road.jpg) |
-| ![New Tristram](docs/images/tristram.jpg) | ![Cathedral](docs/images/cathedral.jpg) |
+<p align="center">
+<img src="docs/images/main_menu.jpg" alt="Main menu" width="49%"> <img src="docs/images/overlook_road.jpg" alt="Overlook Road" width="49%">
+</p>
 
-![Fighting at the Wortham Chapel Cellar](docs/images/combat.jpg)
+The save editor that comes with each release (see [Save editor](#save-editor-d3-studio-recomp) below):
+
+![D3 Studio Recomp save editor](docs/images/save_editor.png)
 
 ## What's new in v1.3.27 (2026-12-05)
+- New: the D3 Studio Recomp save editor, an extra download on the release page (based on jester's D3StudioFork).
 - Challenge and Reward popups show their picture and text again with Fast Gem Upgrades on. (#50)
 - New: PC Settings > Video > Camera zoom-out (100-140%) shows more around the hero. (#49)
 - (v1.3.26) Everything below.
@@ -299,8 +306,6 @@ The source contains no game code, game files, keys or game assets: the game's co
 from their own copy.
 
 ## Save editor (D3 Studio Recomp)
-
-![D3 Studio Recomp](docs/images/save_editor.png)
 
 A save editor for this recomp and for Switch saves comes with each release as an extra download, **D3StudioRecomp_v*.zip** on the [Releases](https://github.com/retrogameworld/Diablo3Recomp/releases) page.
 
