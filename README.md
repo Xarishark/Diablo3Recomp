@@ -25,6 +25,7 @@ The save editor that comes with each release (see [Save editor](#save-editor-d3-
 
 ## What's new in v1.3.27 (2026-12-05)
 - New: the D3 Studio Recomp save editor, an extra download on the release page (based on jester's D3StudioFork).
+- New: a bonus save (11 level-70 heroes) on the release page, and how to bring your Switch save over: see [Saves](#saves).
 - Challenge and Reward popups show their picture and text again with Fast Gem Upgrades on. (#50)
 - New: PC Settings > Video > Camera zoom-out (100-140%) shows more around the hero. (#49)
 - (v1.3.26) Everything below.
@@ -226,6 +227,27 @@ at the top of this page).
 **The PC Settings menu's lettering:** free look-alike fonts are built in. If you also have Diablo III on PC, the setup
 uses Diablo's own fonts from that install (found by itself in the usual places, or pick its folder in PC Settings >
 Video > Menu fonts) - copied on your PC only.
+
+## Saves
+Your saves are in `data\save\save_0`: `account.dat`, `prefs.dat`, `profile.dat` and a `heroes` folder. The game
+saves by itself (every 5 minutes, and when you close it).
+
+**Bringing your Switch save over** (the recomp uses the same save format as the Switch):
+1. Close the game and back up your `data\save\save_0` folder (copy it somewhere safe).
+2. Export your save on the Switch with JKSV (pick Diablo III: Eternal Collection, make a backup, then copy that folder
+   from the SD card to your PC). From an emulator: right-click the game and open its save data folder.
+3. Copy the save's files (`account.dat`, `prefs.dat`, `profile.dat` and the `heroes` folder) into `data\save\save_0`,
+   replacing the files there.
+4. Start the game. It says the save is from a previous version of Diablo III: press Accept, then pick your hero with
+   Switch Hero.
+
+**Bonus save:** a finished save with 11 level-70 heroes of all 7 classes, paragon 20,000, Torment XVI unlocked, and
+legendary gear on 10 of them. Download **Bonus_Save_retrogameworld.zip** from the
+[Releases](https://github.com/retrogameworld/Diablo3Recomp/releases) page, back up your `data\save\save_0`, then put
+the zip's `save_0` folder into `data\save` (replace the old one) and start the game as in step 4.
+
+The name the main menu shows for you is your Windows user name. To show another one, close the game and add a line
+`player_name = YourName` to `data\larecomp.ini`.
 
 ## What works
 - The game from the title screen on: hero creation, the campaign and saves
