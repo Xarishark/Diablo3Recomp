@@ -1,5 +1,7 @@
 # Diablo III: Eternal Collection - Switch static recompilation (PC)
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native PC port of the Nintendo Switch version of **Diablo III: Eternal Collection** (2.7.7). The game's ARM64 code is
 translated ahead of time into C and compiled into a native program; the parts of the Switch it needs - its system
 services, the NVN graphics API, audio output, controllers, saves - are reimplemented on the PC. Graphics run on
