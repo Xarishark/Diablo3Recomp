@@ -2,6 +2,12 @@
 
 What changed in each release of Diablo III Recomp (Windows). The newest is at the top.
 
+## Unreleased
+- RecompLauncher support: the launcher asks for your NSPs and prod.keys, sets the game up without a window and starts
+  it. Started from RecompLauncher, the game keeps everything it makes (the unpacked game, saves, settings, logs) in the
+  launcher's data folder for it (`recompdata`) instead of `data`: a game set up before in `data` is set up again
+  there, and your saves can be copied over from `data\save`. Started by itself, nothing changed.
+
 ## v1.3.27 (2026-12-05)
 - **Challenge and Reward popups show their picture and text again with the Fast Gem Upgrades cheat on.** Since
   v1.3.18 that cheat ended every one-time animation of the interface at once, so the popups at the bottom of the

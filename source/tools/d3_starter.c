@@ -7,9 +7,16 @@
 // once. Not yet (first start: the player's base + update NSPs and prod.keys in data\) -> this window shows the setup's
 // progress (unpacking, building the game code), then the game starts. Closing the window stops the setup; the next
 // start picks up where it left off.
+//
+// RecompLauncher (https://recomplauncher.com, its recomplauncher.json at the top of the release): RECOMPLAUNCHER_DATA,
+// when set, is the data folder instead of data\. `Diablo3Recomp.exe --prepare --game=<base NSP> --update=<update NSP>
+// --prod-keys=<prod.keys> [--dlc1=<NSP> ...]` is its setup step: the same setup with no window, its progress as
+// "progress <0-1> <text>" lines on stdout, exit 0 once the game is ready (it isn't started), 1 when it can't be.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -56,6 +63,10 @@ static DWORD WINAPI reader(LPVOID arg) {
 }
 
 static const wchar_t *g_args = L"";
+// Under RecompLauncher this process stays until the game has closed (its play time, the save backup when it ends, its
+// exit code): g_game_job holds the game and any copy of it the game starts again.
+static bool g_launcher;
+static HANDLE g_game, g_game_job;
 static bool start_game(void) {
     wchar_t cmd[MAX_PATH + 600];
     _snwprintf(cmd, MAX_PATH + 600, L"\"%ls\" --play %ls", g_exe, g_args);
@@ -64,10 +75,28 @@ static bool start_game(void) {
     ZeroMemory(&si, sizeof si);
     si.cb = sizeof si;
     ZeroMemory(&pi, sizeof pi);
-    if (!CreateProcessW(g_exe, cmd, NULL, NULL, FALSE, 0, NULL, g_data, &si, &pi)) return false;
+    if (g_launcher) g_game_job = CreateJobObjectW(NULL, NULL);
+    if (!CreateProcessW(g_exe, cmd, NULL, NULL, FALSE, g_game_job ? CREATE_SUSPENDED : 0, NULL, g_data, &si, &pi))
+        return false;
+    if (g_game_job) {
+        AssignProcessToJobObject(g_game_job, pi.hProcess);
+        ResumeThread(pi.hThread);
+        g_game = pi.hProcess;
+    } else {
+        CloseHandle(pi.hProcess);
+    }
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     return true;
+}
+static int wait_game(void) {
+    DWORD code = 0;
+    WaitForSingleObject(g_game, INFINITE);
+    GetExitCodeProcess(g_game, &code);
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION ai;
+    while (QueryInformationJobObject(g_game_job, JobObjectBasicAccountingInformation, &ai, sizeof ai, NULL) &&
+           ai.ActiveProcesses)
+        Sleep(500);
+    return (int)code;
 }
 
 // the FAIL text's line breaks come as the two characters \ and n (one line per message: runtime/d3_setup.c)
@@ -128,16 +157,155 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
+// ---- RecompLauncher's setup step (--prepare): the setup's lines as the launcher reads them, on this process's stdout
+static HANDLE g_out;
+static void put(const char *fmt, ...) {
+    char b[4400];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n >= (int)sizeof b) n = (int)sizeof b - 1;
+    DWORD w;
+    WriteFile(g_out, b, (DWORD)n, &w, NULL);
+}
+
+static int prepare(const wchar_t *args) {
+    g_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if ((!g_out || g_out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS))  // (run by hand from a console)
+        g_out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (GetFileAttributesW(g_exe) == INVALID_FILE_ATTRIBUTES) {
+        put("This copy of Diablo III Recomp is incomplete (bin\\lasrecomp.exe is missing). Install it again.\n");
+        return 1;
+    }
+    // One setup at a time. The lock is a file only this process holds open: the OS lets go of it when the process
+    // ends, however it ends (the launcher's Cancel ends the whole process tree), so a cancelled run never blocks the next.
+    wchar_t lockp[MAX_PATH + 96];
+    _snwprintf(lockp, MAX_PATH + 96, L"%ls\\d3-setup.lock", g_data);
+    HANDLE lock = CreateFileW(lockp, GENERIC_WRITE | DELETE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (lock == INVALID_HANDLE_VALUE) {
+        put("Another setup of Diablo III Recomp is still running. Wait until it ends, then try again.\n");
+        return 1;
+    }
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        ZeroMemory(&li, sizeof li);
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+    }
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE rd, wr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return 1;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    size_t cn = wcslen(g_exe) + wcslen(args) + 32;
+    wchar_t *cmd = malloc(cn * sizeof(wchar_t));
+    if (!cmd) return 1;
+    _snwprintf(cmd, cn, L"\"%ls\" --d3-setup %ls", g_exe, args);
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    wchar_t hv[32];
+    _snwprintf(hv, 32, L"%llx", (unsigned long long)(uintptr_t)wr);
+    SetEnvironmentVariableW(L"D3_SETUP_OUT", hv);
+    BOOL started = CreateProcessW(g_exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, g_data, &si, &pi);
+    SetEnvironmentVariableW(L"D3_SETUP_OUT", NULL);
+    free(cmd);
+    if (!started) {
+        put("Diablo III Recomp's setup could not be started (error %lu).\n", (unsigned long)GetLastError());
+        return 1;
+    }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    CloseHandle(wr);
+    // STEP <text> / PROG <0..1000> -> progress lines; FAIL <text> -> its lines, the reason last; WRONG <id> <reason>
+    // -> wrong-input (the launcher marks that file); READY -> done. The setup's log lines are passed on as they are.
+    char buf[4096], line[2400], step[1200] = "Checking your game files...", wrong_in[4000] = "";
+    size_t n = 0;
+    double frac = 0;
+    bool stepped = false;
+    int rc = -1;
+    DWORD got;
+    while (rc < 0 && ReadFile(rd, buf, sizeof buf, &got, NULL) && got) {
+        for (DWORD i = 0; i < got && rc < 0; i++) {
+            if (buf[i] == '\r') continue;
+            if (buf[i] != '\n' && n < sizeof line - 1) { line[n++] = buf[i]; continue; }
+            line[n] = 0;
+            n = 0;
+            if (!strncmp(line, "STEP ", 5)) {
+                snprintf(step, sizeof step, "%s", line + 5);
+                stepped = true;
+                put("progress %.3f %s\n", frac, step);
+            } else if (!strncmp(line, "PROG ", 5)) {
+                double f = atoi(line + 5) / 1000.0;
+                if (f != frac) frac = f, put("progress %.3f %s\n", frac, step);
+            } else if (!strncmp(line, "WRONG ", 6)) {
+                size_t wl = strlen(wrong_in);  // (each wrong file: one line, all after the reason)
+                snprintf(wrong_in + wl, sizeof wrong_in - wl, "wrong-input %s\n", line + 6);
+            } else if (!strncmp(line, "FAIL ", 5)) {
+                for (char *p = line + 5; *p; p++)  // (its line breaks come as the two characters \ and n)
+                    if (p[0] == '\\' && p[1] == 'n') p[0] = '\r', p[1] = '\n';
+                put("%s\n", line + 5);
+                put("%s", wrong_in);
+                rc = 1;
+            } else if (!strncmp(line, "READY", 5)) {
+                put(stepped ? "progress 1 Ready to play\n" : "progress 1 Already built\n");
+                rc = 0;
+            } else if (line[0]) {
+                put("%s\n", line);
+            }
+        }
+    }
+    WaitForSingleObject(pi.hProcess, 30000);  // (it ends right after its last line)
+    if (rc < 0) {
+        DWORD code = 1;
+        GetExitCodeProcess(pi.hProcess, &code);
+        put("The setup stopped unexpectedly (code %lu). Press Set Up again: it continues where it left off.\n",
+            (unsigned long)code);
+        rc = 1;
+    }
+    CloseHandle(pi.hProcess);
+    CloseHandle(lock);
+    return rc;
+}
+
+static bool has_arg(const wchar_t *want) {
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool found = false;
+    for (int i = 1; argv && i < argc && !found; i++) found = !wcscmp(argv[i], want);
+    if (argv) LocalFree(argv);
+    return found;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show) {
     (void)prev; (void)show;
-    if (args && wcslen(args) < 500) g_args = args;
+    bool prep = has_arg(L"--prepare");
+    if (!prep && args && wcslen(args) < 500) g_args = args;
     wchar_t here[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, here, MAX_PATH);
     if (!n || n >= MAX_PATH) return 1;
     wchar_t *slash = wcsrchr(here, L'\\');
     if (slash) *slash = 0;
     _snwprintf(g_exe, MAX_PATH + 64, L"%ls\\bin\\lasrecomp.exe", here);
-    _snwprintf(g_data, MAX_PATH + 64, L"%ls\\data", here);
+    DWORD rn = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", g_data, MAX_PATH + 64);
+    g_launcher = rn && rn < MAX_PATH;
+    if (g_launcher) CreateDirectoryW(g_data, NULL);  // (the launcher makes it; it's there already)
+    else _snwprintf(g_data, MAX_PATH + 64, L"%ls\\data", here);
+    if (prep) {
+        wchar_t ex[MAX_PATH + 80];
+        _snwprintf(ex, MAX_PATH + 80, L"%ls\\extracted", g_data);
+        CreateDirectoryW(ex, NULL);
+        SetEnvironmentVariableW(L"LARECOMP_NO_LAUNCHER", L"1");
+        return prepare(args ? args : L"");
+    }
     if (GetFileAttributesW(g_exe) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(g_data) == INVALID_FILE_ATTRIBUTES) {
         MessageBoxW(NULL, L"The bin and data folders must be next to Diablo3Recomp.exe.\n\nKeep the whole folder together.",
                     TITLE, MB_OK | MB_ICONERROR);
@@ -229,5 +397,5 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    return 0;
+    return g_game ? wait_game() : 0;
 }

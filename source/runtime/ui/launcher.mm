@@ -1397,7 +1397,8 @@ extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
     static bool update_checked;  // (once per launch, not again after a "Title screen" reboot)
-    if (!update_checked && !getenv("LARECOMP_NO_UPDATE_CHECK")) {
+    const char *rl = getenv("RECOMPLAUNCHER");  // (RecompLauncher installs the updates itself)
+    if (!update_checked && !getenv("LARECOMP_NO_UPDATE_CHECK") && !(rl && !strcmp(rl, "1"))) {
         update_checked = true;
         pthread_t t;
         if (pthread_create(&t, NULL, update_thread, NULL) == 0) pthread_detach(t);

@@ -10,9 +10,13 @@
 //   3. DLC NSPs (0100...BF0xx) are copied into dlc/ (runtime/services/misc.c reads them there).
 // It prints one line per event on stdout for the starter: "STEP <text>", "PROG <0..1000>", "FAIL <text>", "READY".
 // Nothing is changed when everything is there already (then it only prints READY, after copying any new DLC).
+// With --prepare (RecompLauncher's setup step, `Diablo3Recomp.exe --prepare`): the player's files come as arguments
+// (--game=, --update=, --dlc<n>=, --prod-keys=) wherever they are, none are moved, and a file that isn't the right one
+// is named: "WRONG <input id> <reason>" before the FAIL line.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include <stdarg.h>
 #include <math.h>
 #include <stdint.h>
@@ -363,6 +367,45 @@ static void unpack_aoc_data(const wchar_t *up) {
     }
 }
 
+// ---- RecompLauncher's setup step (--prepare)
+static bool g_prepare;
+static void wrong(const char *id, const char *reason) {
+    if (g_prepare) out("WRONG", "%s %s", id, reason);
+}
+// Each file the launcher passes, checked by its title ID (from its ticket). False: one is wrong (WRONG said why).
+static bool prepare_args(void) {
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return true;
+    for (int i = 1; i < argc; i++)
+        if (!wcscmp(argv[i], L"--prepare")) g_prepare = true;
+    bool ok = true;
+    for (int i = 1; g_prepare && i < argc; i++) {
+        const wchar_t *a = argv[i], *eq = wcschr(a, L'=');
+        if (wcsncmp(a, L"--", 2) || !eq || !eq[1]) continue;
+        char id[32];
+        snprintf(id, sizeof id, "%.*ls", (int)(eq - a - 2), a + 2);
+        if (!strcmp(id, "prod-keys")) {
+            if (exists_w(eq + 1)) wcsncpy(g_keys, eq + 1, MAX_PATH * 2 - 1);
+            else wrong("prod", "This prod.keys can't be read. Choose the prod.keys from your own Switch."), ok = false;
+            continue;
+        }
+        bool game = !strcmp(id, "game"), upd = !strcmp(id, "update"), dlc = !strncmp(id, "dlc", 3);
+        if (!game && !upd && !dlc) continue;
+        int before = g_nnsp;
+        add_nsp(eq + 1);
+        uint64_t tid = g_nnsp > before ? g_nsp[before].tid : 0;
+        if (game && tid != D3_BASE_TID)
+            wrong(id, "This is not the Diablo III: Eternal Collection base game NSP."), ok = false;
+        else if (upd && tid != D3_UPD_TID)
+            wrong(id, "This is not a Diablo III: Eternal Collection update NSP. Choose update 2.7.7 (v1441792)."), ok = false;
+        else if (dlc && ((tid & D3_AOC_MASK) != D3_AOC_TID || tid == D3_AOC_TID))
+            wrong(id, "This is not a Diablo III DLC or voice pack NSP."), ok = false;
+    }
+    LocalFree(argv);
+    return ok;
+}
+
 static void try_pc_fonts(void) {
     if (d3_pcfonts_present() || exists_w(L"extracted\\.setup\\pcfonts_tried")) return;
     CreateDirectoryW(L"extracted\\.setup", NULL);
@@ -388,8 +431,13 @@ int d3_setup_main(void) {
     wcscpy(up, here);
     wchar_t *s = wcsrchr(up, L'\\');
     if (s) *s = 0;
+    if (!prepare_args()) return fail("One of the files you chose is not the right one for Diablo III Recomp.");
+    if (g_prepare) {  // (a cancelled run's copies of the keys for hactool: the launcher ends it before it removes them)
+        DeleteFileW(L"extracted\\.setup\\home\\.switch\\prod.keys");
+        DeleteFileW(L"extracted\\.setup\\home\\.switch\\title.keys");
+    }
     scan(here, 1);
-    scan(up, 0);
+    if (!g_prepare) scan(up, 0);
     {
         int n = copy_dlc();
         if (n) LOG("[d3setup] %d DLC pack(s) copied into dlc\\\n", n);
@@ -399,7 +447,7 @@ int d3_setup_main(void) {
     bool have_game = main_is_277("extracted/exefs/main") && romfs_complete();
     if (have_game && gamelib_present("extracted")) {
         try_pc_fonts();
-        tidy_inputs(here, up);
+        if (!g_prepare) tidy_inputs(here, up);
         out("READY", "");
         return 0;
     }
@@ -410,7 +458,7 @@ int d3_setup_main(void) {
             if (g_nsp[i].tid == D3_BASE_TID && !base) base = &g_nsp[i];
             if (g_nsp[i].tid == D3_UPD_TID && nupd < 16) upd[nupd++] = &g_nsp[i];
         }
-        if (!g_keys[0]) {
+        if (!g_keys[0] && !g_prepare) {
             const wchar_t *const env[] = {L"USERPROFILE", L"APPDATA"};
             const wchar_t *const rel[] = {L"\\.switch\\prod.keys", L"\\Ryujinx\\system\\prod.keys"};
             for (int i = 0; i < 2 && !g_keys[0]; i++) {
@@ -421,6 +469,9 @@ int d3_setup_main(void) {
                 }
             }
         }
+        if (g_prepare && (!base || !nupd || !g_keys[0]))  // (the launcher asks for them: nothing goes in a folder)
+            return fail("Diablo III Recomp needs your base game NSP, your update 2.7.7 NSP (v1441792) and your prod.keys. "
+                        "Choose them, then set up again.");
         if (!base && !nupd)
             return fail("No Diablo III game files found.\n\nPut these in the data folder (next to Diablo3Recomp.exe), then start again:\n"
                         "  - your Diablo III base game NSP\n  - your Diablo III update 2.7.7 NSP\n  - your prod.keys\n"
@@ -477,8 +528,10 @@ int d3_setup_main(void) {
             FILE *f = fopen("extracted/exefs/main", "rb");
             if (f) {
                 fclose(f);
+                wrong("update", "This update is not version 2.7.7. Choose update 2.7.7 (v1441792).");
                 return fail("Your update NSP is not version 2.7.7.\n\nDiablo III Recomp needs update 2.7.7 (v1441792). Put that update NSP in the data folder, then start again.");
             }
+            wrong("prod", "Your game could not be unpacked with this prod.keys. Use the prod.keys from your own Switch on firmware 22.5.0 or newer.");
             return fail("Your game files could not be unpacked.\n\nYour prod.keys may be too old: use prod.keys from your own Switch on firmware 22.5.0 or newer. (Details: data\\extracted\\.setup\\hactool.log)");
         }
         out("STEP", "Unpacking the game (one time, about 5-15 minutes)...");
@@ -507,7 +560,7 @@ int d3_setup_main(void) {
     if (!gamelib_present("extracted")) return fail("The game code was built but does not match this version of Diablo III Recomp.");
     prog(1);
     try_pc_fonts();
-    tidy_inputs(here, up);
+    if (!g_prepare) tidy_inputs(here, up);
     out("READY", "");
     return 0;
 }

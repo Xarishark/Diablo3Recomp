@@ -444,6 +444,14 @@ static void log_to_file_without_console(void) {
     char *slash = strrchr(dir, '\\');
     if (!slash) return;
     slash[1] = 0;
+    // (RecompLauncher: in its data folder's logs\, which it keeps and sends with a crash report; beside the program is
+    // the release's own folder)
+    const char *rl = getenv("RECOMPLAUNCHER_DATA");
+    char rl_logs[MAX_PATH];
+    if (rl && *rl && snprintf(rl_logs, sizeof rl_logs, "%s\\logs\\", rl) < (int)sizeof rl_logs) {
+        CreateDirectoryA(rl_logs, NULL);
+        memcpy(dir, rl_logs, sizeof rl_logs);
+    }
     if (snprintf(g_log_latest, sizeof g_log_latest, "%slasrecomp.log", dir) >= (int)sizeof g_log_latest) return;
     unsigned long long hash = 14695981039346656037ull;
     for (const unsigned char *p = (const unsigned char *)g_log_latest; *p; p++) hash = (hash ^ *p) * 1099511628211ull;
