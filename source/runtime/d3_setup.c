@@ -84,6 +84,10 @@ typedef struct {
 static Nsp g_nsp[64];
 static int g_nnsp;
 static wchar_t g_keys[MAX_PATH * 2];
+// Started by RecompLauncher (--prepare, or its Play with RECOMPLAUNCHER_DATA set): nothing outside the data folder and
+// the release's folder is read or written - no files looked for beside the data folder or in the user's folders, none
+// moved there, no PC copy of Diablo III searched for.
+static bool g_launcher;
 
 static bool read_at(FILE *f, uint64_t off, void *buf, size_t n) {
     return _fseeki64(f, (long long)off, SEEK_SET) == 0 && fread(buf, 1, n, f) == n;
@@ -326,7 +330,7 @@ static void unpack_aoc_data(const wchar_t *up) {
         if (exists_w(img)) continue;
         wchar_t keys[MAX_PATH * 2];
         wcscpy(keys, g_keys);
-        if (!keys[0]) _snwprintf(keys, MAX_PATH * 2, L"%ls\\%ls\\prod.keys", up, TIDY_DIR);
+        if (!keys[0] && !g_launcher) _snwprintf(keys, MAX_PATH * 2, L"%ls\\%ls\\prod.keys", up, TIDY_DIR);
         if (!exists_w(keys)) {
             LOG("[d3setup] add-on %016llx holds data, but prod.keys is not here: not unpacked\n", (unsigned long long)n->tid);
             continue;
@@ -407,7 +411,7 @@ static bool prepare_args(void) {
 }
 
 static void try_pc_fonts(void) {
-    if (d3_pcfonts_present() || exists_w(L"extracted\\.setup\\pcfonts_tried")) return;
+    if (g_launcher || d3_pcfonts_present() || exists_w(L"extracted\\.setup\\pcfonts_tried")) return;
     CreateDirectoryW(L"extracted\\.setup", NULL);
     FILE *m = _wfopen(L"extracted\\.setup\\pcfonts_tried", L"w");
     if (m) fclose(m);
@@ -431,13 +435,16 @@ int d3_setup_main(void) {
     wcscpy(up, here);
     wchar_t *s = wcsrchr(up, L'\\');
     if (s) *s = 0;
-    if (!prepare_args()) return fail("One of the files you chose is not the right one for Diablo III Recomp.");
+    bool args_ok = prepare_args();
+    const char *rl = getenv("RECOMPLAUNCHER_DATA");
+    g_launcher = g_prepare || (rl && *rl);
+    if (!args_ok) return fail("One of the files you chose is not the right one for Diablo III Recomp.");
     if (g_prepare) {  // (a cancelled run's copies of the keys for hactool: the launcher ends it before it removes them)
         DeleteFileW(L"extracted\\.setup\\home\\.switch\\prod.keys");
         DeleteFileW(L"extracted\\.setup\\home\\.switch\\title.keys");
     }
     scan(here, 1);
-    if (!g_prepare) scan(up, 0);
+    if (!g_launcher) scan(up, 0);
     {
         int n = copy_dlc();
         if (n) LOG("[d3setup] %d DLC pack(s) copied into dlc\\\n", n);
@@ -447,7 +454,7 @@ int d3_setup_main(void) {
     bool have_game = main_is_277("extracted/exefs/main") && romfs_complete();
     if (have_game && gamelib_present("extracted")) {
         try_pc_fonts();
-        if (!g_prepare) tidy_inputs(here, up);
+        if (!g_launcher) tidy_inputs(here, up);
         out("READY", "");
         return 0;
     }
@@ -458,7 +465,7 @@ int d3_setup_main(void) {
             if (g_nsp[i].tid == D3_BASE_TID && !base) base = &g_nsp[i];
             if (g_nsp[i].tid == D3_UPD_TID && nupd < 16) upd[nupd++] = &g_nsp[i];
         }
-        if (!g_keys[0] && !g_prepare) {
+        if (!g_keys[0] && !g_launcher) {
             const wchar_t *const env[] = {L"USERPROFILE", L"APPDATA"};
             const wchar_t *const rel[] = {L"\\.switch\\prod.keys", L"\\Ryujinx\\system\\prod.keys"};
             for (int i = 0; i < 2 && !g_keys[0]; i++) {
@@ -469,7 +476,7 @@ int d3_setup_main(void) {
                 }
             }
         }
-        if (g_prepare && (!base || !nupd || !g_keys[0]))  // (the launcher asks for them: nothing goes in a folder)
+        if (g_launcher && (!base || !nupd || !g_keys[0]))  // (the launcher asks for them: nothing goes in a folder)
             return fail("Diablo III Recomp needs your base game NSP, your update 2.7.7 NSP (v1441792) and your prod.keys. "
                         "Choose them, then set up again.");
         if (!base && !nupd)
@@ -560,7 +567,7 @@ int d3_setup_main(void) {
     if (!gamelib_present("extracted")) return fail("The game code was built but does not match this version of Diablo III Recomp.");
     prog(1);
     try_pc_fonts();
-    if (!g_prepare) tidy_inputs(here, up);
+    if (!g_launcher) tidy_inputs(here, up);
     out("READY", "");
     return 0;
 }
