@@ -1,0 +1,111 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Diablo III Recomp",
+  "repo": "retrogameworld/Diablo3Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Diablo III: Eternal Collection base game (.nsp)",
+      "help": "Dumped from your own Switch. The game also needs the 2.7.7 update and your prod.keys.",
+      "formats": [{ "type": "file", "extensions": ["nsp"], "requires": ["update", "prod"] }],
+      "check": { "ids": ["01001B300B9BE000"] }
+    },
+    {
+      "id": "update",
+      "label": "Your Diablo III update 2.7.7, v1441792 (.nsp)",
+      "help": "Other versions of the game aren't supported: the setup checks it.",
+      "role": "update",
+      "formats": [{ "type": "file", "extensions": ["nsp"] }]
+    },
+    {
+      "id": "prod",
+      "label": "Your Switch's prod.keys",
+      "help": "From your own Switch, on firmware 22.5.0 or newer. title.keys isn't needed: the NSPs carry their own.",
+      "role": "key",
+      "formats": [{ "type": "file", "extensions": ["keys"] }]
+    },
+    { "id": "dlc1", "label": "DLC or voice pack 1 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] },
+    { "id": "dlc2", "label": "DLC or voice pack 2 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] },
+    { "id": "dlc3", "label": "DLC or voice pack 3 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] },
+    { "id": "dlc4", "label": "DLC or voice pack 4 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] },
+    { "id": "dlc5", "label": "DLC or voice pack 5 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] },
+    { "id": "dlc6", "label": "DLC or voice pack 6 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] },
+    { "id": "dlc7", "label": "DLC or voice pack 7 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] },
+    { "id": "dlc8", "label": "DLC or voice pack 8 (.nsp)", "role": "dlc", "optional": true, "formats": [{ "type": "file", "extensions": ["nsp"] }] }
+  ],
+  "start": {
+    "program": ["Diablo3Recomp.exe"],
+    "env": { "ZIG_GLOBAL_CACHE_DIR": "{data}/cache/zig", "ZIG_LOCAL_CACHE_DIR": "{data}/cache/zig" }
+  },
+  "prepare": {
+    "program": ["Diablo3Recomp.exe"],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--update={input:update}",
+      "--prod-keys={input:prod}",
+      "--dlc1={input:dlc1}",
+      "--dlc2={input:dlc2}",
+      "--dlc3={input:dlc3}",
+      "--dlc4={input:dlc4}",
+      "--dlc5={input:dlc5}",
+      "--dlc6={input:dlc6}",
+      "--dlc7={input:dlc7}",
+      "--dlc8={input:dlc8}"
+    ],
+    "env": { "ZIG_GLOBAL_CACHE_DIR": "{data}/cache/zig", "ZIG_LOCAL_CACHE_DIR": "{data}/cache/zig" },
+    "label": "Unpacking your game and building its code for your PC (once, about 15-45 minutes)",
+    "done": ["{data}/extracted/lasgame.dll"],
+    "keeps_copy": true
+  },
+  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/larecomp.ini" }] }],
+  "settings": [
+    {
+      "id": "display_mode", "label": "Display mode",
+      "help": "Borderless fills your screen and lets you switch apps quickly. Exclusive gives the game the screen to itself.",
+      "choices": [
+        { "label": "Borderless", "set": { "display_mode": "borderless" } },
+        { "label": "Exclusive", "set": { "display_mode": "exclusive" } },
+        { "label": "Windowed", "set": { "display_mode": "windowed" } }
+      ],
+      "defaults": { "display_mode": "borderless" }
+    },
+    {
+      "id": "frame_rate", "label": "Frame rate",
+      "help": "60 is recommended. 120 is experimental: moving characters can now and then show a double image.",
+      "choices": [
+        { "label": "60", "set": { "frame_rate": "60" } },
+        { "label": "120 (experimental)", "set": { "frame_rate": "120" } }
+      ],
+      "defaults": { "frame_rate": "60" }
+    },
+    {
+      "id": "zoom", "label": "Camera zoom-out",
+      "help": "Moves the camera back to show more around your hero. 100% is the game's own.",
+      "slider": { "key": "d3_zoom", "min": 100, "max": 140, "step": 5, "format": "%.0f" },
+      "defaults": { "d3_zoom": "100" }
+    },
+    {
+      "id": "show_fps", "label": "Show FPS",
+      "help": "The frame rate on screen while you play.",
+      "choices": [
+        { "label": "Off", "set": { "show_fps": "0" } },
+        { "label": "On", "set": { "show_fps": "1" } }
+      ],
+      "defaults": { "show_fps": "0" }
+    }
+  ],
+  "saves": ["{data}/save", "{data}/larecomp.ini"],
+  "folders": {
+    "game": [{ "path": "{data}/extracted" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "saves": [{ "path": "{data}/save" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your heroes, account and profile (save\\save_0), the same format as on the Switch.", "open": "saves" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } }
+  }
+}
