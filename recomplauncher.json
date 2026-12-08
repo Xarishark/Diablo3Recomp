@@ -16,7 +16,8 @@
       "label": "Your Diablo III update 2.7.7, v1441792 (.nsp)",
       "help": "Other versions of the game aren't supported: the setup checks it.",
       "role": "update",
-      "formats": [{ "type": "file", "extensions": ["nsp"] }]
+      "formats": [{ "type": "file", "extensions": ["nsp"] }],
+      "check": { "ids": ["01001B300B9BE800"] }
     },
     {
       "id": "prod",
